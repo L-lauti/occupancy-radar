@@ -1,0 +1,20 @@
+# Permisos por tópico. %u es el usuario, o sea el CN del certificado del cliente (el ID del dispositivo).
+# Un dispositivo solo publica y lee bajo su propio prefijo: no puede ver ni hacerse pasar por otro.
+
+pattern write occ/v1/%u/status
+pattern write occ/v1/%u/telemetry
+pattern write occ/v1/%u/events
+pattern write occ/v1/%u/diag
+pattern write occ/v1/%u/log
+pattern write occ/v1/%u/cmd/ack
+pattern read occ/v1/%u/cmd
+pattern read occ/v1/%u/config
+
+# La ingesta lee todo lo que publican los dispositivos.
+user ingest
+topic read occ/v1/#
+
+# La API manda comandos y borra el estado retenido de los dispositivos que se dan de baja.
+user api
+topic write occ/v1/+/cmd
+topic write occ/v1/+/status

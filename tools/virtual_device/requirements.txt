@@ -1,0 +1,2 @@
+# Solo hace falta para correr el dispositivo virtual (python -m tools.virtual_device).
+aiomqtt==2.5.1

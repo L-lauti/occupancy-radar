@@ -1,0 +1,168 @@
+# Contrato MQTT
+
+Interfaz entre los dispositivos y el servidor de la flota. La cumplen el firmware del nodo radar y el [dispositivo virtual](../tools/virtual_device/README.md); la valida `server/backend/occ_server/ingest.py`. Los nombres de topics y de campos quedan en inglés porque son la interfaz entre el firmware y el backend.
+
+## Conexión
+
+| | |
+|---|---|
+| Broker | mosquitto en la Raspberry Pi, puerto 8883. No hay puerto sin TLS. |
+| TLS | 1.2 o superior, con certificado de cliente obligatorio (mTLS). El certificado del broker lo firma la CA del servidor, que viene en el `.zip` de alta como `ca.crt`. |
+| Identidad | El CN del certificado del cliente es el ID del dispositivo (`occ-a1b2c3`), y es también su usuario en el broker (`use_identity_as_username`). No hay contraseñas. |
+| Client ID | El ID del dispositivo. El broker lo reemplaza siempre por el CN (`use_username_as_clientid`), así que un dispositivo no puede usar el id de otro. |
+| Keepalive | 30 s. |
+| Testamento (LWT) | `occ/v1/{id}/status`, QoS 1, retenido: `{"v":1,"state":"offline","reason":"conn_lost"}` |
+
+Las ACL del broker (`server/mosquitto/acl`) dejan que cada dispositivo publique y lea solo bajo su propio prefijo, así que ningún dispositivo puede ver los datos de otro ni hacerse pasar por él:
+
+| El dispositivo publica | El dispositivo lee |
+|---|---|
+| `status`, `telemetry`, `events`, `diag`, `log`, `cmd/ack` | `cmd`, `config` |
+
+## Reglas generales
+
+- Todos los topics van bajo `occ/v1/{id}/`. El `v1` del topic y el campo `v` del payload cambian juntos si el contrato se rompe.
+- Los payloads son JSON en UTF-8 y llevan `"v": 1`. El servidor descarta los mensajes con otro `v`, los que no son JSON y los de dispositivos que no están dados de alta. Si llegan mensajes de un ID desconocido, genera una alerta como máximo cada 10 minutos.
+- `ts` es la hora del dispositivo en segundos Unix, con decimales. El servidor le agrega `rx`, la hora en que recibió el mensaje. La página ordena y grafica por `rx`, así que un reloj atrasado en el dispositivo no desordena el historial.
+- El servidor ignora los campos que no conoce y recorta los textos largos (por ejemplo, 512 caracteres en `log.msg`).
+
+## Topics
+
+| Topic | Sentido | QoS | Retenido | Cuándo |
+|---|---|---|---|---|
+| `status` | dispositivo → servidor | 1 | sí | al conectarse, antes de un reinicio planificado y como testamento |
+| `telemetry` | dispositivo → servidor | 0 | no | 2 veces por segundo |
+| `events` | dispositivo → servidor | 1 | no | cuando cambia el conteo |
+| `diag` | dispositivo → servidor | 1 | no | cada 30 s |
+| `log` | dispositivo → servidor | 1 | no | mensajes de log que valen la pena ver de forma remota |
+| `cmd` | servidor → dispositivo | 1 | no | cuando alguien manda un comando desde la página |
+| `cmd/ack` | dispositivo → servidor | 1 | no | cada cambio de estado de un comando |
+| `config` | servidor → dispositivo | 1 | sí | reservado para la configuración remota (fase 4) |
+
+### `status`
+
+Al conectarse:
+
+```json
+{"v": 1, "state": "online", "type": "radar-node", "fw": "0.2.0", "hw": "esp32c3",
+ "sensor": "LD2450", "cmds": ["reboot", "identify", "radar_reset", "ota"]}
+```
+
+- `type`: el proyecto del firmware. Tiene que coincidir con el tipo con el que se dio de alta el dispositivo; si no, el servidor genera una alerta.
+- `hw`: el chip. El servidor solo ofrece firmware compilado para ese chip.
+- `cmds`: los comandos que el dispositivo sabe ejecutar. La página muestra solo esos, y el servidor rechaza los demás.
+
+Antes de desconectarse a propósito:
+
+```json
+{"v": 1, "state": "offline", "reason": "ota"}
+```
+
+| `reason` | Significado | Nivel de la alerta |
+|---|---|---|
+| `reboot` | se reinicia porque se lo pidieron | información |
+| `ota` | se reinicia para arrancar con el firmware nuevo | información |
+| `shutdown` | se apaga | atención |
+| `conn_lost` | el testamento: se cortó la conexión sin aviso | atención |
+
+Volver a conectarse después de estar desconectado genera una alerta de información.
+
+### `telemetry`
+
+```json
+{"v": 1, "ts": 1765990000.5, "count": 2,
+ "targets": [{"x": -420, "y": 1830, "speed": 0, "res": 360},
+             {"x": 610, "y": 2950, "speed": -12, "res": 360}]}
+```
+
+Hasta 3 objetivos, el límite del LD2450. `x` (lateral) e `y` (hacia adelante) en mm desde el radar, `speed` en cm/s y `res`, la resolución de distancia en mm, tal como los entrega el radar después de decodificar el signo. El servidor guarda solo la última telemetría de cada dispositivo, durante 30 s.
+
+### `events`
+
+```json
+{"v": 1, "ts": 1765990003.0, "seq": 418, "type": "count_changed", "count": 3, "prev": 2}
+```
+
+`seq` crece de a uno y sobrevive a los reinicios. Con QoS 1 el broker puede entregar un evento más de una vez, así que el servidor descarta los repetidos por `(id, seq)` y recuerda los últimos 5000 de cada dispositivo. El historial de la página se arma con estos eventos.
+
+### `diag`
+
+```json
+{"v": 1, "fw": "0.2.0", "uptime_s": 86400, "reset_reason": "sw", "rssi": -58,
+ "heap_min": 152340, "temp_c": 41.2, "queue_len": 0, "dropped": 0}
+```
+
+| Campo | Significado | Alerta |
+|---|---|---|
+| `uptime_s` | segundos desde el último arranque | |
+| `reset_reason` | motivo del último reinicio (`power_on`, `sw`, `panic`, `task_wdt`, `brownout`...) | |
+| `rssi` | señal del Wi-Fi, dBm | |
+| `heap_min` | heap libre mínimo desde el arranque, bytes | por debajo de 20 000; se normaliza en 30 000 |
+| `temp_c` | temperatura interna del chip, °C | desde 75; se normaliza en 70 |
+| `queue_len` | eventos esperando en la cola persistente | |
+| `dropped` | eventos descartados porque se llenó la cola, contador desde el arranque | cada vez que aumenta |
+
+Los umbrales tienen histéresis para que un valor que oscila en el borde no genere una alerta por mensaje.
+
+### `log`
+
+```json
+{"v": 1, "ts": 1765990010.2, "level": "warning", "tag": "radar", "msg": "trama con checksum inválido, descartada"}
+```
+
+`level` es `debug`, `info`, `warning` o `error`. El servidor guarda los últimos 1000 de cada dispositivo.
+
+### `cmd`
+
+```json
+{"v": 1, "id": "c-9f1d2e4a7b3c", "cmd": "identify", "args": {}}
+```
+
+| `cmd` | `args` | Qué hace |
+|---|---|---|
+| `reboot` | | reinicia el dispositivo |
+| `identify` | | hace parpadear el LED para encontrarlo físicamente |
+| `radar_reset` | | reinicia el radar sin reiniciar el ESP32 |
+| `ota` | `version`, `url`, `sha256`, `size` | actualiza el firmware (ver abajo) |
+
+El servidor manda un comando solo si el dispositivo está conectado y lo anuncia en `status.cmds`.
+
+### `cmd/ack`
+
+```json
+{"v": 1, "id": "c-9f1d2e4a7b3c", "status": "in_progress", "progress": 54, "detail": "escribiendo en el otro slot"}
+```
+
+`status` es `accepted`, `in_progress`, `done` o `failed`; `progress` (0 a 100) y `detail` son opcionales. Un `failed` genera una alerta de atención con el `detail`, por ejemplo "occ-a1b2c3 no pudo actualizar el firmware: volvió a la 0.2.0".
+
+## Actualización de firmware (OTA)
+
+```json
+{"v": 1, "id": "c-5be0a3c1d9f2", "cmd": "ota",
+ "args": {"version": "0.3.0", "url": "https://192.168.1.25/fw/301e5e9c...bin",
+          "sha256": "301e5e9c...", "size": 65536}}
+```
+
+Antes de mandarlo, el servidor comprueba que el proyecto de la imagen coincida con el `type` del dispositivo, que el chip coincida con `hw` y que la versión sea distinta de la que tiene. El proyecto, el chip y la versión los lee de la descripción de la app que trae la propia imagen de ESP-IDF.
+
+El dispositivo:
+
+1. Responde `accepted`.
+2. Descarga la imagen por HTTPS, verificando el certificado del servidor contra `ca.crt`. La URL no pide sesión: el nombre del archivo es su sha256 y la imagen no tiene secretos.
+3. La escribe en el slot OTA que no está usando y va informando el avance con `in_progress`.
+4. Comprueba el tamaño, el sha256 y el proyecto. Si algo no coincide, responde `failed` y sigue con la versión actual.
+5. Publica `status` offline con `reason: "ota"` y reinicia en el slot nuevo.
+6. Se autoverifica: Wi-Fi, broker y tramas válidas del radar. Si pasa, marca la versión como válida y responde `done` ("versión 0.3.0 funcionando"). Si no pasa, el bootloader vuelve a la versión anterior y el dispositivo responde `failed` ("la versión 0.3.0 no pasó la autoverificación; volvió a la 0.2.0").
+
+El dispositivo guarda el comando pendiente entre reinicios para poder responder después de arrancar. La firma de las imágenes se hace en la PC del dueño del proyecto; el servidor solo las guarda y las distribuye.
+
+## Qué guarda el servidor
+
+| Dato | Dónde | Retención |
+|---|---|---|
+| Estado de cada dispositivo | hash `device:{id}` en Redis | hasta que se da de baja |
+| Última telemetría | `telemetry:{id}` | 30 s |
+| Último diagnóstico | `diag:{id}` | hasta el siguiente |
+| Eventos y logs | streams `events:{id}`, `logs:{id}` | últimos 1000 de cada uno |
+| Comandos | `commands:{id}` y `command:{cmd_id}` | últimos 50, durante 30 días |
+| Alertas de toda la flota | stream `alerts` | últimas 1000 |

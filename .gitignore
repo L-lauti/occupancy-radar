@@ -19,6 +19,9 @@ secrets/
 **/wifi_credentials*
 tools/pki/out/
 tools/provision/out/
+tools/virtual_device/out/
+# El .zip que se descarga al dar de alta un dispositivo trae su clave privada.
+*.zip
 # Las imágenes NVS de certificados que se generan contienen claves privadas.
 *certs*.bin
 *nvs_keys*.bin

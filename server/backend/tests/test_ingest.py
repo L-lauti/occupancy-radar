@@ -1,0 +1,167 @@
+import json
+import time
+from typing import Any
+
+from fakeredis import FakeAsyncRedis
+
+from occ_server import ingest, store
+
+NOW = 1_800_000_000.0
+
+
+async def _register(r: FakeAsyncRedis, device_id: str = "occ-a1b2c3") -> None:
+    await r.sadd("devices", device_id)
+    await r.hset(
+        f"device:{device_id}",
+        mapping={"id": device_id, "name": "Banco", "type": "radar-node", "state": "new"},
+    )
+
+
+async def _send(
+    r: FakeAsyncRedis, kind: str, msg: dict[str, Any], device_id: str = "occ-a1b2c3", now: float = NOW
+) -> str:
+    return await ingest.handle(r, f"occ/v1/{device_id}/{kind}", json.dumps(msg).encode(), now)
+
+
+def _online(**extra: Any) -> dict[str, Any]:
+    return {
+        "v": 1,
+        "state": "online",
+        "type": "radar-node",
+        "fw": "0.1.0",
+        "hw": "virtual",
+        "cmds": ["reboot"],
+        **extra,
+    }
+
+
+async def _alerts(r: FakeAsyncRedis) -> list[str]:
+    return [a["message"] for a in reversed(await store.stream_tail(r, "alerts"))]
+
+
+async def _alert_levels(r: FakeAsyncRedis) -> list[tuple[str, str]]:
+    return [(a["level"], a["message"]) for a in reversed(await store.stream_tail(r, "alerts"))]
+
+
+async def test_rejects_bad_topics_and_payloads(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    assert await ingest.handle(r, "occ/v1/occ-a1b2c3/otra-cosa", b"{}", NOW) == "ignored:topic"
+    assert await ingest.handle(r, "occ/v1/occ-a1b2c3/status", b"", NOW) == "ignored:empty"
+    assert await ingest.handle(r, "occ/v1/occ-a1b2c3/status", b"{no es json", NOW) == "ignored:json"
+    assert await _send(r, "status", {"v": 2, "state": "online"}) == "ignored:version"
+    assert await _send(r, "status", {"v": 1, "state": "dormido"}) == "ignored:state"
+
+
+async def test_unknown_device_is_dropped_with_one_alert(r: FakeAsyncRedis) -> None:
+    assert await _send(r, "telemetry", {"v": 1, "count": 0}, device_id="occ-intruso") == "ignored:unknown"
+    assert await _send(r, "telemetry", {"v": 1, "count": 0}, device_id="occ-intruso") == "ignored:unknown"
+    alerts = await _alerts(r)
+    assert len(alerts) == 1 and "occ-intruso" in alerts[0]
+    assert await r.get("telemetry:occ-intruso") is None
+
+
+async def test_status_tracks_connection_and_alerts_on_changes(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    assert await _send(r, "status", _online()) == "status:online"
+    dev = await store.get_device(r, "occ-a1b2c3")
+    assert dev is not None
+    assert (dev["state"], dev["fw"], dev["cmds"]) == ("online", "0.1.0", ["reboot"])
+    await _send(r, "status", _online())  # retenido repetido: sin alerta nueva
+    await _send(r, "status", {"v": 1, "state": "offline"})
+    await _send(r, "status", _online())
+    await _send(r, "status", {"v": 1, "state": "offline", "reason": "conn_lost"})
+    await _send(r, "status", _online())
+    await _send(r, "status", {"v": 1, "state": "offline", "reason": "algo-nuevo"})
+    await _send(r, "status", _online())
+    await _send(r, "status", {"v": 1, "state": "offline", "reason": "ota"})
+    assert await _alert_levels(r) == [
+        ("info", "occ-a1b2c3 se conectó por primera vez."),
+        ("warning", "occ-a1b2c3 se desconectó."),
+        ("info", "occ-a1b2c3 volvió a conectarse."),
+        ("warning", "occ-a1b2c3 se desconectó: se cortó la conexión sin aviso."),
+        ("info", "occ-a1b2c3 volvió a conectarse."),
+        ("warning", "occ-a1b2c3 se desconectó: algo-nuevo."),
+        ("info", "occ-a1b2c3 volvió a conectarse."),
+        # Un reinicio pedido para actualizar es esperable: queda como información.
+        ("info", "occ-a1b2c3 se desconectó: se reinicia para actualizarse."),
+    ]
+
+
+async def test_status_with_other_type_raises_alert(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    await _send(r, "status", _online(type="otro-sensor"))
+    assert any("otro-sensor" in a for a in await _alerts(r))
+
+
+async def test_telemetry_is_kept_as_latest_value(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    target = {"x": -120, "y": 1500, "speed": 30, "res": 360, "extra": "se ignora"}
+    await _send(r, "telemetry", {"v": 1, "ts": NOW, "count": 1, "targets": [target]})
+    data = json.loads(await r.get("telemetry:occ-a1b2c3"))
+    assert data["count"] == 1
+    assert data["targets"] == [{"x": -120, "y": 1500, "speed": 30, "res": 360}]
+    assert 0 < await r.ttl("telemetry:occ-a1b2c3") <= ingest.TELEMETRY_TTL
+
+
+async def test_events_are_deduplicated_by_seq(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    event = {"v": 1, "ts": NOW, "seq": 7, "type": "count_changed", "count": 2, "prev": 1}
+    assert await _send(r, "events", event) == "event"
+    assert await _send(r, "events", event) == "duplicate"
+    assert await _send(r, "events", {**event, "seq": 8}) == "event"
+    assert await _send(r, "events", {**event, "seq": "9"}) == "ignored:seq"
+    events = await store.stream_tail(r, "events:occ-a1b2c3")
+    assert [e["seq"] for e in events] == [8, 7]
+    assert "v" not in events[0] and events[0]["rx"] == NOW
+
+
+async def test_temperature_alert_has_hysteresis(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    for temp in (60, 76, 78, 72, 69, 71):
+        await _send(r, "diag", {"v": 1, "temp_c": temp})
+    alerts = await _alerts(r)
+    assert alerts == [
+        "Temperatura alta en occ-a1b2c3: 76 °C.",
+        "La temperatura de occ-a1b2c3 volvió a lo normal: 69 °C.",
+    ]
+
+
+async def test_dropped_events_alert_survives_counter_reset(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    for dropped in (0, 0, 3, 3, 1):  # el último, después de un reinicio
+        await _send(r, "diag", {"v": 1, "dropped": dropped})
+    alerts = await _alerts(r)
+    assert alerts == [
+        "occ-a1b2c3 descartó 3 eventos porque se le llenó la cola.",
+        "occ-a1b2c3 descartó 1 eventos porque se le llenó la cola.",
+    ]
+
+
+async def test_logs_are_stored_and_trimmed(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    await _send(r, "log", {"v": 1, "ts": NOW, "level": "warning", "tag": "wifi", "msg": "x" * 1000})
+    await _send(r, "log", {"v": 1, "ts": NOW, "level": "rarísimo", "tag": "app", "msg": "hola"})
+    logs = await store.stream_tail(r, "logs:occ-a1b2c3")
+    assert [entry["level"] for entry in logs] == ["info", "warning"]
+    assert len(logs[1]["msg"]) == 512
+
+
+async def test_command_ack_updates_the_command(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    await _register(r, "occ-otro")
+    rec = await store.create_command(r, "occ-a1b2c3", "ota", {"version": "0.2.0"}, "lauti", time.time())
+    ack = {"v": 1, "id": rec["id"], "status": "in_progress", "progress": 140}
+    assert await _send(r, "cmd/ack", ack) == "ack:in_progress"
+    # Otro dispositivo no puede responder por este comando.
+    assert await _send(r, "cmd/ack", {**ack, "status": "done"}, device_id="occ-otro") == "ignored:cmd"
+    assert await _send(r, "cmd/ack", {**ack, "status": "done", "detail": "ahora corre 0.2.0"}) == "ack:done"
+    [stored] = await store.list_commands(r, "occ-a1b2c3")
+    assert (stored["status"], stored["progress"], stored["detail"]) == ("done", 100, "ahora corre 0.2.0")
+    assert await _alerts(r) == ["occ-a1b2c3 terminó la actualización: ahora corre 0.2.0"]
+    rec = await store.create_command(r, "occ-a1b2c3", "ota", {"version": "0.3.0"}, "lauti", time.time())
+    failed = {"v": 1, "id": rec["id"], "status": "failed", "detail": "volvió a la 0.2.0"}
+    assert await _send(r, "cmd/ack", failed) == "ack:failed"
+    assert (await _alert_levels(r))[-1] == (
+        "warning",
+        "occ-a1b2c3 no pudo actualizar el firmware: volvió a la 0.2.0",
+    )

@@ -7,8 +7,12 @@
 ```
 LD2450 --UART1 256000 8N1--> nodo radar ESP32-C3 --MQTT sobre mTLS (8883)--> Raspberry Pi 4B
                              radar_rx -> occupancy -> publisher              mosquitto | redis | ingest | api
-                             cola de eventos en LittleFS                     dashboard, flota, archivos OTA
+                             cola de eventos en LittleFS                     página, flota, archivos OTA
+                                                                                  ^
+                             dispositivo virtual (Python, en la PC) --MQTT/mTLS---+
 ```
+
+Hasta que el nodo real tenga conectividad (fase 2), el servidor se desarrolla y se prueba con el [dispositivo virtual](../tools/virtual_device/README.md), que usa las mismas credenciales y el mismo [contrato MQTT](mqtt-api.md).
 
 ## Firmware del nodo radar
 
@@ -38,6 +42,38 @@ Las claves y los valores del log quedan en inglés a propósito: los leen herram
 ### Componentes
 
 Ver [components/README.md](../components/README.md).
+
+## Servidor de la flota (fase 1)
+
+Docker Compose en la Raspberry Pi. Cómo levantarlo y operarlo: [server/README.md](../server/README.md).
+
+```
+dispositivo --MQTT/mTLS 8883--> mosquitto --> ingest --> redis <-- api (HTTPS 443) <-- navegador
+     ^                              ^                      |  canal "live"  |
+     |                              +--- cmd (QoS 1) ------+----------------+
+     +--- descarga del firmware: https://<pi>/fw/<sha256>.bin ------------- api
+```
+
+- **`pki-init`** corre una vez en cada `docker compose up`: crea la CA (EC P-256, 10 años) si no existe y emite o renueva los certificados del broker, de la página y de los clientes `ingest` y `api`. Todo queda en el volumen `pki`.
+- **`mosquitto`** escucha solo en el 8883, exige certificado de cliente y usa su CN como usuario y como client id, así que nadie puede conectarse con el id de otro para echarlo. Las ACL limitan cada dispositivo a `occ/v1/{su id}/`; `ingest` solo lee y `api` solo publica comandos y borra el estado retenido de los dispositivos dados de baja.
+- **`ingest`** se suscribe a todos los dispositivos con sesión persistente: si la ingesta se reinicia, el broker le guarda los mensajes con QoS 1 que llegaron mientras tanto. Valida cada mensaje, descarta los de dispositivos no dados de alta y los eventos repetidos (por `seq`), guarda en Redis, genera alertas y publica cada cambio en el canal `live` de Redis.
+- **`api`** es FastAPI con uvicorn sobre HTTPS. Sirve la página (HTML, CSS y JS propios, sin CDN), la API bajo `/api`, un stream de server-sent events que reenvía el canal `live`, y las imágenes de firmware en `/fw/{sha256}.bin`. Los comandos los publica con una conexión MQTT corta por comando.
+
+### Alta de dispositivos
+
+La API (o `occ_server.cli add-device`) genera la clave y el certificado del dispositivo con la CA, lo registra en Redis y devuelve un `.zip` con las credenciales. La clave privada no se guarda en el servidor. Detalle y alternativas: [ADR 0003](decisions/0003-alta-de-dispositivos-con-certificado.md).
+
+### Seguridad de la página
+
+- Usuarios con contraseña hasheada con scrypt. El primer usuario se crea con un código de un solo uso que aparece en el log de `api`.
+- Sesión en una cookie firmada, `Secure`, `HttpOnly` y `SameSite=Strict`, que vence a las 12 horas. Lleva una huella de la contraseña guardada: si se cambia la contraseña o se borra el usuario, las sesiones abiertas dejan de valer.
+- Los pedidos que cambian algo necesitan el encabezado `X-Requested-With`, que un formulario de otro sitio no puede mandar.
+- Content-Security-Policy estricta (solo recursos propios) y bloqueo por IP después de 10 intentos de login fallidos en 15 minutos.
+- La descarga de firmware no pide sesión, porque la hace el dispositivo: el nombre del archivo es su sha256 y la imagen no tiene secretos.
+
+### OTA
+
+El servidor lee de la propia imagen de ESP-IDF (`esp_app_desc_t`) el proyecto, la versión y el chip, y solo ofrece a cada dispositivo imágenes de su proyecto y su chip. El comando `ota` lleva la URL, el sha256 y el tamaño; el dispositivo informa el avance con `cmd/ack` y el resultado final llega después del reinicio, cuando la versión nueva se confirma o el bootloader vuelve a la anterior. Secuencia completa: [mqtt-api.md](mqtt-api.md#actualización-de-firmware-ota).
 
 ## Mapa de la flash
 

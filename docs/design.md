@@ -17,7 +17,7 @@ El proyecto es autónomo: no usa Home Assistant ni ESPHome.
 | ESP32-C3 Super Mini | RISC-V de un núcleo, 400 KB de SRAM, 4 MB de flash, Wi-Fi 4 + BLE 5, sin PSRAM. Consola por el USB-Serial-JTAG integrado. |
 | HLK-LD2450 | Alimentación de 5 V, lógica UART de 3,3 V, 256000 baudios 8N1, hasta 3 objetivos, unas 10 tramas/s. |
 | Raspberry Pi 4B 4 GB | Servidor del backend. También sirve como simulador de tramas por su UART de 3,3 V (GPIO14 TX / GPIO15 RX). |
-| ESP32-3248S035C (opcional, fase 6) | ESP32 clásico con pantalla táctil capacitiva de 3,5", sin PSRAM. Nodo de visualización local. |
+| ESP32-3248S035C (opcional, fase 7) | ESP32 clásico con pantalla táctil capacitiva de 3,5", sin PSRAM. Nodo de visualización local. |
 
 Gabinete: "LD2450 presence radar ESP32-C3 case (corner mount)" de MakerWorld. Imprimir la revisión con agujeros de ventilación traseros. Los cables van soldados directamente a los pads del C3.
 
@@ -57,7 +57,7 @@ Cada detalle se tiene que verificar contra el PDF oficial del protocolo serie de
 LD2450 --UART--> nodo radar ESP32-C3 --MQTT/mTLS--> Raspberry Pi 4B (Docker Compose)
                  (cola de eventos en LittleFS)      mosquitto | redis | ingest | api + dashboard + OTA
                                                         ^
-                nodo con pantalla ESP32-3248S035C --MQTT/mTLS (fase 6)
+                nodo con pantalla ESP32-3248S035C --MQTT/mTLS (fase 7)
 ```
 
 ## Estructura del repositorio
@@ -65,7 +65,7 @@ LD2450 --UART--> nodo radar ESP32-C3 --MQTT/mTLS--> Raspberry Pi 4B (Docker Comp
 ```
 firmware/
   radar-node/        app ESP-IDF para el ESP32-C3
-  display-node/      app ESP-IDF para el ESP32-3248S035C (fase 6)
+  display-node/      app ESP-IDF para el ESP32-3248S035C (fase 7)
 components/          componentes ESP-IDF compartidos
   ld2450/            parser + armado de comandos, sin dependencias de ESP-IDF (se prueba en la PC)
   occupancy/         filtrado, antirrebote, zonas, conteo (lógica pura)
@@ -75,8 +75,8 @@ components/          componentes ESP-IDF compartidos
   ota/               OTA por HTTPS, verificación del manifiesto, autotest para el rollback
   diag/              recolección de diagnóstico
   devcfg/            identidad del dispositivo, configuración en NVS, configuración remota con versión
-server/              docker-compose.yml, mosquitto/, ingest/, api/
-tools/               pki/, provision/, sim/, capture/, faults/
+server/              docker-compose.yml, mosquitto/, backend/ (ingest y api), pi/
+tools/               virtual_device/, provision/, sim/, capture/, faults/
 tests/               tests unitarios en la PC y tests de integración
 docs/                arquitectura, diseño, mqtt-api, seguridad, tests, requisitos, decisions/ (ADRs)
 ```
@@ -101,14 +101,15 @@ Topics bajo `occ/v1/{device_id}/`:
 
 | Topic | QoS | Retenido | Contenido |
 |---|---|---|---|
-| `status` | 1 | sí | `online` / `offline` (LWT) |
+| `status` | 1 | sí | `online` con versión, hardware y comandos que acepta / `offline` con el motivo (LWT) |
 | `telemetry` | 0 | no | objetivos y conteo, con frecuencia limitada (2 Hz por defecto) |
 | `events` | 1 | no | cambios de conteo y de zonas, con `seq` |
 | `diag` | 1 | no | versión del firmware, uptime, motivo del último reset, RSSI, heap libre mínimo, temperatura, ocupación de la cola, eventos descartados |
+| `log` | 1 | no | mensajes de log que valen la pena ver de forma remota |
 | `config` | 1 | sí | configuración deseada (zonas, frecuencias), con `version` |
 | `cmd` / `cmd/ack` | 1 | no | `reboot`, `ota`, `identify`, `radar_reset` y sus resultados |
 
-Los payloads son JSON con `v` (versión del esquema), `ts` y `seq` cuando corresponde. Los nombres de topics y campos quedan en inglés porque son la interfaz entre el firmware y el backend. Referencia completa de los payloads: `docs/mqtt-api.md` (fase 3).
+Los payloads son JSON con `v` (versión del esquema), `ts` y `seq` cuando corresponde. Los nombres de topics y campos quedan en inglés porque son la interfaz entre el firmware y el backend. Referencia completa de los payloads: [mqtt-api.md](mqtt-api.md).
 
 ## Confiabilidad
 
@@ -120,9 +121,9 @@ Los payloads son JSON con `v` (versión del esquema), `ts` y `seq` cuando corres
 
 ## Seguridad
 
-- TLS mutuo con un certificado por dispositivo firmado por una CA local (`tools/pki`). Las ACL del broker atan el CN de cada certificado a sus propios topics.
-- Los certificados viven en una partición NVS dedicada (cifrada en la fase 7).
-- OTA por HTTPS contra la CA local, con imágenes de la app firmadas y verificadas antes de arrancar (primero `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`; Secure Boot V2 completo + cifrado de flash en la fase 7, en una placa de repuesto).
+- TLS mutuo con un certificado por dispositivo, firmado por la CA del servidor al darlo de alta ([ADR 0003](decisions/0003-alta-de-dispositivos-con-certificado.md)). Las ACL del broker atan el CN de cada certificado a sus propios topics.
+- Los certificados viven en una partición NVS dedicada (cifrada en la fase 6).
+- OTA por HTTPS contra la CA local, con imágenes de la app firmadas y verificadas antes de arrancar (primero `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`; Secure Boot V2 completo + cifrado de flash en la fase 6, en una placa de repuesto).
 - Las claves de firma nunca salen de la máquina del dueño del proyecto y nunca entran al repositorio ni al CI.
 
 ## OTA
@@ -137,15 +138,16 @@ Los payloads son JSON con `v` (versión del esquema), `ts` y `seq` cuando corres
 
 - Raspberry Pi OS Lite de 64 bits, Docker Compose.
 - `mosquitto`: solo el puerto 8883, `require_certificate`, `use_identity_as_username`, archivo de ACL.
-- `redis`: stream de eventos, último estado de cada dispositivo, registro de dispositivos.
-- `ingest`: Python 3.11+, cliente MQTT con asyncio → Redis, deduplicación, alertas (dispositivo desconectado por LWT, temperatura alta, cola desbordada, heap bajo).
-- `api`: FastAPI con un dashboard mínimo en HTML/JS (actualizaciones en vivo con server-sent events), vista de la flota, edición de la configuración, disparo de OTA, archivos de firmware por HTTPS.
+- `pki-init`: crea la CA y los certificados del servidor y los renueva antes de que venzan.
+- `redis`: registro de dispositivos, último estado, streams de eventos, logs y alertas, comandos, usuarios.
+- `ingest`: Python 3.11+, cliente MQTT con asyncio → Redis, deduplicación, alertas (dispositivo desconectado por LWT, temperatura alta, cola desbordada, heap bajo, comandos fallidos).
+- `api`: FastAPI con una página en HTML/JS sin dependencias externas (actualizaciones en vivo con server-sent events): login, flota, alta y baja de dispositivos, comandos, logs, alertas, subida de firmware y OTA, archivos de firmware por HTTPS. La edición de la configuración llega en la fase 4.
 - Calidad del código Python: ruff, pytest, type hints.
 
 ## Herramientas (Python)
 
-- `tools/pki`: crear la CA y los certificados de los dispositivos.
-- `tools/provision`: armar y flashear la partición NVS de certificados, registrar el dispositivo, desactivar el Bluetooth del radar.
+- `tools/virtual_device`: nodo radar simulado que cumple el contrato MQTT, para desarrollar y probar el servidor sin hardware.
+- `tools/provision`: grabar en la partición NVS de certificados el `.zip` que genera el alta y desactivar el Bluetooth del radar.
 - `tools/sim`: generador de tramas del LD2450 con escenarios (de 0 a 3 personas caminando, objetivos fantasma, ruido, tramas corruptas y truncadas). Escribe en un puerto serie (UART de la Pi o adaptador USB-UART) o en un archivo.
 - `tools/capture`: grabar tramas reales para reproducirlas en los tests.
 - `tools/faults`: detener el broker, cortar la red y una lista de verificación para el corte de energía durante una OTA.
@@ -167,7 +169,7 @@ Los payloads son JSON con `v` (versión del esquema), `ts` y `seq` cuando corres
 ## Documentación
 
 - README: presentación, video o GIF de demo, diagrama de arquitectura, inicio rápido, limitaciones.
-- `docs/requirements.md`: IDs de requisitos, lista de riesgos y trazabilidad a los tests, inspirado en las prácticas de IEC 62304. No es una declaración de cumplimiento.
+- `docs/requirements.md` y `docs/riesgos.md`: IDs de requisitos, análisis de riesgos y trazabilidad a los tests, inspirados en las prácticas de IEC 62304 e ISO 14971. No es una declaración de cumplimiento.
 - ADRs en `docs/decisions/` para las decisiones clave (ESP-IDF en lugar de Arduino, mTLS, Redis, diseño de la cola).
 - Fuera de alcance, dicho con honestidad: Ethernet, LTE, certificación médica. El código de red pasa por `esp_netif`, así que más adelante se podría agregar una interfaz Ethernet.
 

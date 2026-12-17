@@ -2,7 +2,7 @@
 
 Contador de ocupación IoT de código abierto: un radar mmWave HLK-LD2450 de 24 GHz leído por un ESP32-C3, que reporta por MQTT con TLS mutuo a un backend propio en una Raspberry Pi y se gestiona de forma remota como una pequeña flota (aprovisionamiento, diagnóstico, configuración remota y actualizaciones OTA firmadas con rollback).
 
-> **Estado: Fase 0 (base).** El firmware arranca y escribe en el log; el driver del radar, la red y el backend llegan en las fases siguientes. Ver [ROADMAP.md](ROADMAP.md).
+> **Estado: fase 1 (servidor y gestión de la flota).** El servidor corre en la Raspberry Pi y gestiona nodos virtuales de punta a punta: alta con un certificado por dispositivo, datos en vivo, comandos y actualizaciones de firmware con rollback. El firmware del nodo real todavía solo arranca y escribe en el log; el driver del radar y la conectividad llegan en la fase 2. Ver [ROADMAP.md](ROADMAP.md).
 
 Es un proyecto de portfolio. El objetivo es mostrar, de punta a punta y con un alcance honesto, prácticas de IoT embebido de nivel producción.
 
@@ -28,10 +28,11 @@ Lo que está construido hasta ahora: [docs/architecture.md](docs/architecture.md
 ```
 firmware/radar-node/   aplicación ESP-IDF para el ESP32-C3
 components/            componentes ESP-IDF compartidos (la lógica pura se prueba en la PC)
-server/                backend (Docker Compose), fase 4
-tools/                 herramientas en Python: chequeos del CI, simulador, PKI, aprovisionamiento
+server/                servidor de la flota (Docker Compose): broker, ingesta, página web y OTA
+tools/                 herramientas en Python: chequeos del CI, dispositivo virtual
 tests/host/            tests unitarios en C que corren en la PC (Unity + CMake)
 tests/tools/           tests con pytest de las herramientas en Python
+server/backend/tests/  tests con pytest del servidor
 docs/                  arquitectura, tests, ADRs, notas de demo
 ```
 
@@ -59,6 +60,25 @@ I (...) radar-node: alive uptime_s=10 heap_free=... heap_min_free=...
 ```
 
 El valor de `reset` es el motivo del último reinicio y depende de cómo se reinició la placa. El formato del log está explicado en [docs/architecture.md](docs/architecture.md).
+
+### Servidor y dispositivo virtual
+
+En la Raspberry Pi, con Docker:
+
+```sh
+cd server
+cp .env.example .env          # SERVER_HOSTS: la IP de la Pi y su nombre .local
+docker compose up -d --build
+docker compose logs api | grep código    # código para crear el primer usuario
+```
+
+Después se entra a `https://<IP de la Pi>/`, se crea el usuario y se da de alta un dispositivo, que descarga su `.zip` de credenciales. Sin hardware, ese `.zip` lo usa el dispositivo virtual desde la PC:
+
+```sh
+python -m tools.virtual_device --bundle tools/virtual_device/out/occ-a1b2c3.zip
+```
+
+Paso a paso, incluida la CA para el navegador y las OTA: [server/README.md](server/README.md) y [tools/virtual_device/README.md](tools/virtual_device/README.md). Contrato MQTT: [docs/mqtt-api.md](docs/mqtt-api.md).
 
 ### Tests en la PC y herramientas
 
