@@ -1,0 +1,43 @@
+name: Bug
+description: Algo no funciona como está documentado.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Qué pasó
+      description: Qué se vio y qué se esperaba en su lugar.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Cómo reproducirlo
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión del firmware o de la herramienta
+      description: El valor de `fw=` del log de arranque, o el commit.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área
+      options:
+        - firmware
+        - backend
+        - herramientas
+        - documentación
+        - CI
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Salida de la consola, mensajes MQTT o links del CI. Antes de pegarlos, borrar cualquier secreto.
+      render: text

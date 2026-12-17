@@ -1,0 +1,25 @@
+name: Tarea
+description: Una unidad de trabajo planificada del roadmap.
+labels: ["tarea"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Objetivo
+      description: Qué entrega esta tarea.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Terminada cuando
+      description: Criterios de aceptación que se puedan comprobar (tests, demo, documentación).
+      placeholder: |
+        - [ ] ...
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notas
+      description: Links a hojas de datos, ADRs, issues relacionadas.
