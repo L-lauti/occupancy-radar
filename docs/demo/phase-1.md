@@ -2,7 +2,7 @@
 
 ## Qué mostrar
 
-1. La página de la flota en `https://<IP de la Pi>/`, con login.
+1. La página de la flota en `https://<IP de la Pi>/`, con login: resumen arriba y una tarjeta por dispositivo con su estado, personas, firmware y último dato.
 2. **Agregar dispositivo**: se descarga el `.zip` con el certificado y la clave. Abrirlo y mostrar que no hay contraseñas, solo `device.crt`, `device.key` y `ca.crt`.
 3. El dispositivo virtual conectado con ese `.zip`: aparece en línea y el detalle muestra el radar con las personas moviéndose, el conteo, el gráfico de ocupación de los últimos 5 minutos y el diagnóstico.
 4. **Identificar** y **Reiniciar** desde la página, con su avance en el historial de comandos.

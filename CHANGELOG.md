@@ -15,7 +15,7 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 - Script `server/pi/setup.sh` para preparar la Raspberry Pi como servidor: Docker con Compose, SSH solo con clave, actualizaciones de seguridad automáticas y la UART de GPIO14/15 libre para el simulador de tramas.
 - Servidor de la flota en Docker Compose para la Raspberry Pi: mosquitto solo con mTLS y ACL por dispositivo, redis, ingesta y página web.
 - CA del servidor y alta de dispositivos con un certificado propio desde la página o la línea de comandos; el `.zip` de credenciales es lo único que tiene la clave privada.
-- Página con login: flota, detalle con radar y ocupación en vivo, diagnóstico, comandos, historial, logs, eventos, alertas y firmware, en modo claro y oscuro.
+- Página con login, barra lateral y una tarjeta con imagen por dispositivo: flota, detalle con radar y ocupación en vivo, diagnóstico, comandos, historial, logs, eventos, alertas y firmware, en modo claro y oscuro y adaptada al celular.
 - OTA desde la página: el servidor valida proyecto, chip y tamaño de la imagen, distribuye el archivo por HTTPS y sigue el avance hasta la confirmación o el rollback.
 - Ingesta con deduplicación de eventos por `seq` y alertas por desconexión, temperatura, memoria, cola desbordada y comandos fallidos.
 - Dispositivo virtual en Python para probar el servidor sin hardware, incluida una OTA que falla y vuelve atrás.

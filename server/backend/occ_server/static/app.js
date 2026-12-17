@@ -49,6 +49,40 @@ function s(tag, attrs, ...children) {
   return el;
 }
 
+// Íconos de trazo, 24 × 24: cada uno es una lista de [etiqueta, atributos].
+const ICONS = {
+  radar: [["path", { d: "M8.5 15.5a5 5 0 0 1 7 0M5.6 12.6a9 9 0 0 1 12.8 0M2.8 9.8a13 13 0 0 1 18.4 0" }],
+    ["circle", { cx: 12, cy: 19, r: 1.6, fill: "currentColor", stroke: "none" }]],
+  chip: [["rect", { x: 7, y: 7, width: 10, height: 10, rx: 2 }], ["path", { d: "M10 3v3M14 3v3M10 18v3M14 18v3M3 10h3M3 14h3M18 10h3M18 14h3" }]],
+  wifi: [["path", { d: "M4.5 10a10.6 10.6 0 0 1 15 0M7.6 13.2a6.2 6.2 0 0 1 8.8 0" }],
+    ["circle", { cx: 12, cy: 17, r: 1.3, fill: "currentColor", stroke: "none" }]],
+  clock: [["circle", { cx: 12, cy: 12, r: 8.5 }], ["path", { d: "M12 7.5V12l3 2" }]],
+  temp: [["path", { d: "M10 13.5V5a2 2 0 0 1 4 0v8.5a4 4 0 1 1-4 0z" }], ["path", { d: "M12 9v7" }]],
+  memory: [["rect", { x: 3.5, y: 7, width: 17, height: 10, rx: 2 }], ["path", { d: "M7.5 10.5v3M11 10.5v3M14.5 10.5v3M7 17v2.5M17 17v2.5" }]],
+  queue: [["path", { d: "M5 7h14M5 12h14M5 17h9" }]],
+  people: [["circle", { cx: 12, cy: 8, r: 3.5 }], ["path", { d: "M5 20a7 7 0 0 1 14 0" }]],
+  bell: [["path", { d: "M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z" }], ["path", { d: "M10 20.5a2 2 0 0 0 4 0" }]],
+  plus: [["path", { d: "M12 5v14M5 12h14" }]],
+  back: [["path", { d: "M19 12H5M11 6l-6 6 6 6" }]],
+};
+
+function icon(name) {
+  return s("svg", {
+    viewBox: "0 0 24 24", "aria-hidden": "true", fill: "none", stroke: "currentColor",
+    "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round",
+  }, ICONS[name].map(([tag, attrs]) => s(tag, attrs)));
+}
+
+// Imagen de cada tipo de dispositivo. Para usar una foto real alcanza con dejarla en static/devices/
+// y cambiar la ruta acá. Los tipos sin imagen propia usan la del nodo radar.
+const DEVICE_IMAGES = {
+  "radar-node": "/static/devices/radar-node.svg",
+};
+
+function deviceImage(type) {
+  return h("img", { src: DEVICE_IMAGES[type] || DEVICE_IMAGES["radar-node"], alt: "", width: 480, height: 320 });
+}
+
 function toast(message) {
   const box = document.getElementById("toast");
   const item = h("div", { text: message });
@@ -278,6 +312,16 @@ function setView(node, controller = {}) {
   view = { update() {}, ...controller };
 }
 
+function pageHead(title, sub, ...extra) {
+  return h("div", { class: "page-head" },
+    h("div", {}, h("h1", { text: title }), sub instanceof Node ? sub : h("p", { class: "sub", text: sub })),
+    h("span", { class: "spacer" }), ...extra);
+}
+
+function missing(value) {
+  return value === null || value === undefined;
+}
+
 function markNav(routeName) {
   for (const a of document.querySelectorAll("#nav a")) {
     if (a.dataset.route === routeName) a.setAttribute("aria-current", "page");
@@ -286,8 +330,7 @@ function markNav(routeName) {
 }
 
 function authView({ setup }) {
-  document.getElementById("nav").hidden = true;
-  document.getElementById("user").hidden = true;
+  document.getElementById("sidebar").hidden = true;
   const error = h("p", { class: "notice", hidden: true });
   const fields = [
     setup ? h("label", {}, "Código de instalación", h("input", { name: "code", required: true, autocomplete: "off", placeholder: "ABCD-EFGH" })) : null,
@@ -314,7 +357,9 @@ function authView({ setup }) {
     ? h("p", { class: "muted" }, "Primera vez: creá el usuario administrador. El código de instalación aparece en el log del servicio ",
       h("span", { class: "mono", text: "api" }), " (", h("span", { class: "mono", text: "docker compose logs api" }), ").")
     : h("p", { class: "muted", text: "Gestión de la flota de radares." });
-  setView(h("div", { class: "auth" }, h("div", { class: "card" }, h("h1", { text: setup ? "Crear el primer usuario" : "Iniciar sesión" }), intro, form)));
+  setView(h("div", { class: "auth" }, h("div", { class: "card" },
+    h("div", { class: "logo" }, icon("radar")),
+    h("h1", { text: setup ? "Crear el primer usuario" : "Iniciar sesión" }), intro, form)));
   form.querySelector("input").focus();
 }
 
@@ -322,76 +367,63 @@ function authView({ setup }) {
 
 function fleetView() {
   markNav("flota");
-  const tiles = h("div", { class: "tiles" });
-  const tbody = h("tbody");
-  const rows = new Map();
+  const sub = h("p", { class: "sub" });
+  const stats = h("div", { class: "stats" });
+  const grid = h("div", { class: "devices" });
+  const cards = new Map();
 
-  function renderTiles() {
+  function renderStats() {
     const devices = [...state.devices.values()];
     const online = devices.filter((d) => d.state === "online");
     const people = online.reduce((sum, d) => sum + (d.telemetry ? d.telemetry.count : 0), 0);
     const dayAgo = Date.now() / 1000 - 86400;
     const warnings = state.alerts.filter((a) => a.level !== "info" && a.ts >= dayAgo).length;
-    tiles.replaceChildren(
-      tile("Dispositivos en línea", `${online.length} de ${devices.length}`),
-      tile("Personas detectadas ahora", String(people), "suma de los radares en línea"),
-      tile("Alertas en las últimas 24 h", String(warnings), "sin contar las informativas"),
+    sub.textContent = devices.length === 1 ? "1 dispositivo registrado" : `${devices.length} dispositivos registrados`;
+    stats.replaceChildren(
+      stat("people", "Personas detectadas ahora", String(people), "suma de los radares en línea", true),
+      stat("wifi", "Dispositivos en línea", `${online.length} de ${devices.length}`),
+      stat("bell", "Alertas en las últimas 24 h", String(warnings), "sin contar las informativas"),
     );
   }
 
-  function rowCells(dev) {
-    const tel = dev.telemetry;
-    const people = dev.state === "online" && tel ? String(tel.count) : "–";
-    return [
-      h("td", {}, h("a", { href: `#/dispositivo/${dev.id}`, text: dev.name || dev.id })),
-      h("td", { class: "mono", text: dev.id }),
-      h("td", {}, deviceStatus(dev)),
-      h("td", { class: "num", text: people }),
-      h("td", { class: "mono", text: dev.fw || "–" }),
-      h("td", { text: dev.type || "–" }),
-      h("td", { class: "muted", text: fmtAgo(dev.last_seen) }),
-    ];
-  }
-
-  function renderRows() {
+  function renderCards() {
     const devices = [...state.devices.values()].sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id));
-    rows.clear();
+    cards.clear();
     if (!devices.length) {
-      tbody.replaceChildren(h("tr", {}, h("td", { colspan: 7, class: "empty", text: "Todavía no hay dispositivos. Agregá el primero." })));
+      grid.replaceChildren(h("div", { class: "card empty-state" },
+        deviceImage("radar-node"),
+        h("h2", { text: "Todavía no hay dispositivos" }),
+        h("p", { class: "muted", text: "Dalo de alta acá y cargale al nodo el .zip que se descarga." }),
+        addButton()));
       return;
     }
-    tbody.replaceChildren(...devices.map((dev) => {
-      const tr = h("tr", { class: "clickable" }, rowCells(dev));
-      tr.addEventListener("click", (ev) => { if (ev.target.tagName !== "A") location.hash = `#/dispositivo/${dev.id}`; });
-      rows.set(dev.id, tr);
-      return tr;
+    grid.replaceChildren(...devices.map((dev) => {
+      const card = deviceCard(dev);
+      cards.set(dev.id, card);
+      return card.node;
     }));
   }
 
-  function updateRow(id) {
-    const tr = rows.get(id);
-    const dev = state.devices.get(id);
-    if (!tr || !dev) return renderRows();
-    const fresh = rowCells(dev);
-    // La celda del nombre (con el link) se conserva para no perder un clic en curso.
-    for (let i = 1; i < fresh.length; i++) tr.children[i].replaceWith(fresh[i]);
+  function updateCards() {
+    for (const [id, card] of cards) {
+      const dev = state.devices.get(id);
+      if (dev) card.update(dev);
+    }
   }
 
-  const addButton = h("button", { type: "button", text: "Agregar dispositivo", onclick: openAddDialog });
   const node = h("div", {},
-    h("div", { class: "page-head" }, h("h1", { text: "Flota" }), h("span", { class: "spacer" }), addButton),
-    tiles,
-    h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["Nombre", "ID", "Estado", "Personas", "Firmware", "Tipo", "Último mensaje"].map((t, i) => h("th", { class: i === 3 ? "num" : null, text: t })))),
-      tbody))));
-  renderTiles();
-  renderRows();
+    pageHead("Flota", sub, addButton()),
+    stats,
+    h("div", { class: "section-title" }, h("h2", { text: "Dispositivos" })),
+    grid);
+  renderStats();
+  renderCards();
   let pending = false;
   setView(node, {
     update(type, device) {
-      if ((type === "status" && !rows.has(device)) || type === "removed") {
-        renderRows();
-        renderTiles();
+      if ((type === "status" && !cards.has(device)) || type === "removed") {
+        renderCards();
+        renderStats();
         return;
       }
       if (pending) return;
@@ -399,16 +431,66 @@ function fleetView() {
       // La telemetría llega dos veces por segundo por dispositivo: alcanza con redibujar una.
       setTimeout(() => {
         pending = false;
-        renderTiles();
-        for (const id of rows.keys()) updateRow(id);
+        renderStats();
+        updateCards();
       }, 500);
     },
-    tick() { for (const id of rows.keys()) updateRow(id); },
+    tick() { updateCards(); },
   });
 }
 
-function tile(label, value, note) {
-  return h("div", { class: "tile" }, h("div", { class: "label", text: label }), h("div", { class: "value", text: value }), note ? h("div", { class: "note", text: note }) : null);
+function addButton() {
+  return h("button", { type: "button", onclick: openAddDialog },
+    h("span", { class: "plus" }, icon("plus")), "Agregar dispositivo");
+}
+
+// Tarjeta de un dispositivo: la imagen, el estado y tres datos. Se actualiza en el lugar, sin recrear el
+// link, para no perder un clic que llegue justo cuando entra telemetría.
+function deviceCard(dev) {
+  const badge = h("div", { class: "badge" });
+  const name = h("h3");
+  const idLine = h("div", { class: "mono" });
+  const people = h("dd");
+  const fw = h("dd", { class: "mono" });
+  const seen = h("dd");
+  const node = h("a", { class: "device-card", href: `#/dispositivo/${dev.id}` },
+    h("div", { class: "media" }, deviceImage(dev.type), badge),
+    h("div", { class: "device-body" }, name, idLine,
+      h("dl", { class: "specs" },
+        h("div", {}, h("dt", { text: "Personas" }), people),
+        h("div", {}, h("dt", { text: "Firmware" }), fw),
+        h("div", {}, h("dt", { text: "Último dato" }), seen))));
+
+  function update(d) {
+    node.classList.toggle("offline", d.state !== "online");
+    badge.replaceChildren(deviceStatus(d));
+    name.textContent = d.name || d.id;
+    idLine.textContent = d.type ? `${d.id} · ${d.type}` : d.id;
+    people.textContent = d.state === "online" && d.telemetry ? String(d.telemetry.count) : "–";
+    fw.textContent = d.fw || "–";
+    seen.textContent = fmtAgo(d.last_seen);
+  }
+
+  update(dev);
+  return { node, update };
+}
+
+function stat(iconName, label, value, note, accent = false) {
+  return h("div", { class: accent ? "stat accent" : "stat" },
+    h("div", { class: "ico" }, icon(iconName)),
+    h("div", {},
+      h("div", { class: "label", text: label }),
+      h("div", { class: "value", text: value }),
+      note ? h("div", { class: "note", text: note }) : null));
+}
+
+function chip(iconName, label, value, note) {
+  return h("div", { class: "chip" },
+    h("div", { class: "ico" }, icon(iconName)),
+    h("div", {},
+      h("div", { class: "label", text: label }),
+      h("div", { class: "value", text: value }),
+      note ? h("div", { class: "note", text: note }) : null));
 }
 
 async function openAddDialog() {
@@ -476,16 +558,17 @@ async function deviceView(id) {
     state.detail = { id, events, logs, commands };
     seedHistory(id, events);
   } catch (err) {
-    setView(h("div", {}, h("a", { class: "back", href: "#/flota", text: "← Flota" }), h("p", { text: err.message })));
+    setView(h("div", {}, backLink(), h("p", { text: err.message })));
     return;
   }
 
-  const head = h("div", { class: "page-head" });
-  const hero = h("div");
+  const title = h("div", { class: "hero-title" });
+  const chips = h("div", { class: "chips" });
+  const diagNote = h("p", { class: "muted", text: "Todavía no llegó ningún diagnóstico." });
+  const count = h("div", { class: "count-card" });
   const radar = radarChart();
   const history = historyChart();
   const targets = h("div");
-  const diag = h("div", { class: "tiles" });
   const actions = h("div", { class: "toolbar" });
   const ota = h("div", { class: "toolbar" });
   const commands = h("div", { class: "table-wrap scroll" });
@@ -496,10 +579,8 @@ async function deviceView(id) {
 
   function renderHead() {
     const d = current();
-    head.replaceChildren(
-      h("a", { class: "back", href: "#/flota", text: "← Flota" }),
-      h("h1", { text: d.name || d.id }),
-      h("span", { class: "mono muted", text: d.id }),
+    title.replaceChildren(
+      h("div", {}, h("h1", { text: d.name || d.id }), h("div", { class: "mono", text: d.type ? `${d.id} · ${d.type}` : d.id })),
       deviceStatus(d),
       h("span", { class: "spacer" }),
       h("button", { type: "button", class: "danger", text: "Dar de baja", onclick: () => removeDevice(d) }),
@@ -509,10 +590,10 @@ async function deviceView(id) {
   function renderLive() {
     const d = current();
     const tel = d.state === "online" ? d.telemetry : null;
-    hero.replaceChildren(
-      h("div", { class: "muted", text: "Personas detectadas ahora" }),
-      h("div", { class: "hero", text: tel ? String(tel.count) : "–" }),
-      h("div", { class: "muted", text: tel ? `actualizado ${fmtAgo(tel.rx)}` : "sin datos en vivo" }),
+    count.replaceChildren(
+      h("div", { class: "label", text: "Personas detectadas ahora" }),
+      h("div", { class: "big", text: tel ? String(tel.count) : "–" }),
+      h("div", { class: "note", text: tel ? `actualizado ${fmtAgo(tel.rx)}` : "sin datos en vivo" }),
     );
     radar.update(tel ? tel.targets : []);
     history.update(state.history.get(id) || []);
@@ -531,18 +612,17 @@ async function deviceView(id) {
   }
 
   function renderDiag() {
-    const g = current().diag;
-    if (!g) {
-      diag.replaceChildren(h("p", { class: "muted", text: "Todavía no llegó ningún diagnóstico." }));
-      return;
-    }
-    diag.replaceChildren(
-      tile("Firmware", g.fw || current().fw || "–"),
-      tile("Encendido hace", fmtDuration(g.uptime_s), g.reset_reason ? `último reinicio: ${g.reset_reason}` : null),
-      tile("Señal Wi-Fi", g.rssi === null || g.rssi === undefined ? "–" : `${g.rssi} dBm`),
-      tile("Memoria libre mínima", fmtBytes(g.heap_min)),
-      tile("Temperatura del chip", g.temp_c === null || g.temp_c === undefined ? "–" : `${Number(g.temp_c).toFixed(1)} °C`),
-      tile("Cola de eventos", g.queue_len === null || g.queue_len === undefined ? "–" : String(g.queue_len), g.dropped ? `descartados: ${g.dropped}` : "sin descartes"),
+    const d = current();
+    const g = d.diag || {};
+    diagNote.hidden = Boolean(d.diag);
+    chips.replaceChildren(
+      chip("chip", "Firmware", g.fw || d.fw || "–"),
+      chip("wifi", "Señal Wi-Fi", missing(g.rssi) ? "–" : `${g.rssi} dBm`),
+      chip("clock", "Encendido hace", fmtDuration(g.uptime_s), g.reset_reason ? `último reinicio: ${g.reset_reason}` : null),
+      chip("memory", "Memoria libre mínima", fmtBytes(g.heap_min)),
+      chip("temp", "Temperatura del chip", missing(g.temp_c) ? "–" : `${Number(g.temp_c).toFixed(1)} °C`),
+      chip("queue", "Cola de eventos", missing(g.queue_len) ? "–" : String(g.queue_len),
+        missing(g.queue_len) ? null : (g.dropped ? `descartados: ${g.dropped}` : "sin descartes")),
     );
   }
 
@@ -557,7 +637,7 @@ async function deviceView(id) {
       onclick: () => run(() => api(`/api/devices/${id}/commands`, { method: "POST", json: { cmd } }), `${COMMAND_LABELS[cmd]}: enviado`),
     })));
     const compatible = state.firmware.filter((f) => f.project === d.type);
-    const select = h("select", { "aria-label": "Firmware" },
+    const select = h("select", { name: "firmware", "aria-label": "Firmware" },
       compatible.length
         ? compatible.map((f) => h("option", { value: f.sha256, text: `${f.version} · ${f.chip} · ${fmtBytes(f.size)}` }))
         : h("option", { value: "", text: "No hay firmware subido para este tipo" }));
@@ -618,20 +698,22 @@ async function deviceView(id) {
   }
 
   const node = h("div", {},
-    head,
+    backLink(),
+    h("section", { class: "card device-hero" },
+      h("div", { class: "media" }, deviceImage(dev.type)),
+      h("div", { class: "hero-info" }, title, chips, diagNote),
+      count),
     h("div", { class: "grid-2" },
       h("div", { class: "card" },
         h("header", {}, h("h2", { text: "Campo del radar" }), h("span", { class: "muted", text: "vista desde arriba · LD2450: ±60°, hasta 6 m" })),
         radar.node,
         h("details", { class: "table-view", open: true }, h("summary", { text: "Objetivos como tabla" }), targets)),
       h("div", {},
-        h("div", { class: "card" }, hero),
         h("div", { class: "card" },
           h("header", {}, h("h2", { text: "Ocupación" }), h("span", { class: "muted", text: "últimos 5 minutos" })),
           history.node,
-          h("details", { class: "table-view" }, h("summary", { text: "Ver como tabla" }), history.table)))),
-    h("div", { class: "card" }, h("h2", { text: "Diagnóstico" }), diag),
-    h("div", { class: "card" }, h("h2", { text: "Comandos" }), actions, ota, h("h3", { text: "Historial" }), commands),
+          h("details", { class: "table-view" }, h("summary", { text: "Ver como tabla" }), history.table)),
+        h("div", { class: "card" }, h("h2", { text: "Comandos" }), actions, ota, h("h3", { text: "Historial" }), commands))),
     h("div", { class: "grid-2" },
       h("div", { class: "card" }, h("h2", { text: "Logs" }), logs),
       h("div", { class: "card" }, h("h2", { text: "Eventos" }), events)));
@@ -653,6 +735,7 @@ async function deviceView(id) {
         if (!state.devices.has(id)) return;
         renderHead();
         renderActions();
+        renderDiag();
         renderLive();
       } else if (type === "telemetry") renderLive();
       else if (type === "diag") renderDiag();
@@ -662,6 +745,10 @@ async function deviceView(id) {
     },
     tick() { renderLive(); },
   });
+}
+
+function backLink() {
+  return h("a", { class: "back", href: "#/flota" }, icon("back"), "Flota");
 }
 
 async function removeDevice(dev) {
@@ -883,7 +970,7 @@ async function firmwareView() {
       : h("p", { class: "empty", text: "Todavía no se subió ningún firmware." }));
   }
 
-  const input = h("input", { type: "file", accept: ".bin", required: true });
+  const input = h("input", { type: "file", name: "file", accept: ".bin", required: true });
   const button = h("button", { type: "submit", text: "Subir" });
   const form = h("form", { class: "toolbar" }, input, button);
   form.addEventListener("submit", async (ev) => {
@@ -903,7 +990,7 @@ async function firmwareView() {
   });
 
   setView(h("div", {},
-    h("div", { class: "page-head" }, h("h1", { text: "Firmware" })),
+    pageHead("Firmware", "Imágenes para actualizar los dispositivos por OTA"),
     h("div", { class: "card" },
       h("h2", { text: "Subir una imagen" }),
       h("p", { class: "muted" },
@@ -937,7 +1024,7 @@ async function alertsView() {
       : h("p", { class: "empty", text: "Sin alertas." }));
   }
 
-  setView(h("div", {}, h("div", { class: "page-head" }, h("h1", { text: "Alertas" })), h("div", { class: "card" }, list)),
+  setView(h("div", {}, pageHead("Alertas", "Altas, bajas, conexiones y fallas de la flota"), h("div", { class: "card" }, list)),
     { update(type) { if (type === "alert") render(); } });
   render();
   const fresh = await run(() => api("/api/alerts?limit=200"));
@@ -971,9 +1058,11 @@ async function boot() {
     authView({ setup: session.setup_required });
     return;
   }
-  document.getElementById("nav").hidden = false;
-  document.getElementById("user").hidden = false;
-  document.getElementById("user-name").textContent = state.user;
+  document.getElementById("sidebar").hidden = false;
+  const avatar = document.getElementById("user-name");
+  avatar.textContent = state.user.slice(0, 1).toUpperCase();
+  avatar.dataset.label = state.user;
+  avatar.setAttribute("aria-label", `Sesión iniciada como ${state.user}`);
   const [devices, alerts] = await Promise.all([api("/api/devices"), api("/api/alerts?limit=200")]);
   state.devices = new Map(devices.map((d) => [d.id, d]));
   state.alerts = alerts;

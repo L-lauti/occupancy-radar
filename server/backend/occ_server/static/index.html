@@ -9,18 +9,42 @@
   <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="#/flota">occupancy-radar</a>
-    <nav id="nav" class="nav" hidden>
-      <a href="#/flota" data-route="flota">Flota</a>
-      <a href="#/firmware" data-route="firmware">Firmware</a>
-      <a href="#/alertas" data-route="alertas">Alertas</a>
+  <!-- Barra lateral flotante: solo íconos, con el nombre de cada sección como etiqueta al pasar el mouse. -->
+  <aside id="sidebar" class="sidebar" hidden>
+    <a class="logo" href="#/flota" aria-label="occupancy-radar: ir a la flota">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <path d="M8.5 15.5a5 5 0 0 1 7 0M5.6 12.6a9 9 0 0 1 12.8 0M2.8 9.8a13 13 0 0 1 18.4 0"/>
+        <circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none"/>
+      </svg>
+    </a>
+    <nav id="nav" class="nav" aria-label="Secciones">
+      <a class="side-btn" href="#/flota" data-route="flota" data-label="Flota" aria-label="Flota">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/>
+          <rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>
+        </svg>
+      </a>
+      <a class="side-btn" href="#/firmware" data-route="firmware" data-label="Firmware" aria-label="Firmware">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="7" y="7" width="10" height="10" rx="2"/>
+          <path d="M10 3v3M14 3v3M10 18v3M14 18v3M3 10h3M3 14h3M18 10h3M18 14h3"/>
+        </svg>
+      </a>
+      <a class="side-btn" href="#/alertas" data-route="alertas" data-label="Alertas" aria-label="Alertas">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>
+        </svg>
+      </a>
     </nav>
-    <div id="user" class="user" hidden>
-      <span id="user-name"></span>
-      <button id="logout" class="link" type="button">Salir</button>
-    </div>
-  </header>
+    <span class="sep" aria-hidden="true"></span>
+    <span id="user-name" class="side-btn avatar" role="img"></span>
+    <button id="logout" class="side-btn" type="button" data-label="Cerrar sesión" aria-label="Cerrar sesión">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M10 8l-4 4 4 4M6 12h9"/>
+      </svg>
+    </button>
+  </aside>
+
   <main id="main" class="main" tabindex="-1">
     <p class="muted">Cargando…</p>
   </main>
