@@ -51,5 +51,5 @@ mosquitto_pub -h <IP de la Pi> -p 8883 --cafile ca.crt --cert device.crt --key d
 - [x] Identificar, reiniciar y OTA a la 0.2.0 confirmada
 - [x] OTA a la 0.3.0 con `--fail-ota`: rollback a la 0.2.0 y alerta
 - [x] Página revisada en escritorio y en el celular, en modo claro y oscuro
-- [ ] CI en verde en el pull request de la fase 1
+- [x] CI en verde en el pull request de la fase 1 (#7)
 - [x] Aislamiento probado en la Pi: sin certificado se corta en el handshake TLS; la publicación en el topic de otro dispositivo la descarta el ACL y no llega a la ingesta; un dispositivo que pide el client id `ingest` recibe el suyo y la ingesta sigue conectada
