@@ -8,7 +8,7 @@
 4. **Identificar** y **Reiniciar** desde la página, con su avance en el historial de comandos.
 5. **Firmware**: subir una imagen, actualizar el dispositivo y ver el avance hasta "versión 0.2.0 funcionando".
 6. Rollback: con `--fail-ota`, la versión 0.3.0 no pasa la autoverificación, el dispositivo vuelve a la 0.2.0 solo y aparece la alerta.
-7. Aislamiento: el broker rechaza una conexión sin certificado, y las ACL no dejan que un dispositivo publique en los topics de otro.
+7. Aislamiento: el broker rechaza una conexión sin certificado, las ACL no dejan que un dispositivo publique en los topics de otro, y un dispositivo no puede usar el client id de otro (por ejemplo `ingest`) para echarlo del broker.
 
 ## Cómo reproducirlo
 
@@ -52,4 +52,4 @@ mosquitto_pub -h <IP de la Pi> -p 8883 --cafile ca.crt --cert device.crt --key d
 - [x] OTA a la 0.3.0 con `--fail-ota`: rollback a la 0.2.0 y alerta
 - [x] Página revisada en escritorio y en el celular, en modo claro y oscuro
 - [ ] CI en verde en el pull request de la fase 1
-- [ ] Prueba de aislamiento con `mosquitto_pub` registrada
+- [x] Aislamiento probado en la Pi: sin certificado se corta en el handshake TLS; la publicación en el topic de otro dispositivo la descarta el ACL y no llega a la ingesta; un dispositivo que pide el client id `ingest` recibe el suyo y la ingesta sigue conectada
