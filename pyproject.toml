@@ -1,0 +1,27 @@
+[project]
+name = "occupancy-radar-tools"
+version = "0.0.0"
+description = "Herramientas para la PC del proyecto occupancy-radar (chequeos del CI, simulador, PKI, aprovisionamiento)."
+requires-python = ">=3.11"
+license = "MIT"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = ["build", "build-host", "managed_components"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",  # pycodestyle
+    "F",       # pyflakes
+    "I",       # isort
+    "B",       # bugbear
+    "UP",      # pyupgrade
+    "SIM",     # simplify
+    "RUF",     # ruff-specific
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/tools"]
+pythonpath = ["."]
+addopts = ["-ra", "--strict-markers"]
