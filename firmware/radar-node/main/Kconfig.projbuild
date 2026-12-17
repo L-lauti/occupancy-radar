@@ -1,0 +1,10 @@
+menu "radar-node"
+
+    config RADAR_NODE_HEARTBEAT_PERIOD_S
+        int "Periodo del latido en el log (segundos)"
+        range 1 3600
+        default 10
+        help
+            El nodo escribe en la consola el uptime y el uso de heap una vez por periodo.
+
+endmenu
