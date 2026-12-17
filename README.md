@@ -1,0 +1,91 @@
+# occupancy-radar
+
+Contador de ocupación IoT de código abierto: un radar mmWave HLK-LD2450 de 24 GHz leído por un ESP32-C3, que reporta por MQTT con TLS mutuo a un backend propio en una Raspberry Pi y se gestiona de forma remota como una pequeña flota (aprovisionamiento, diagnóstico, configuración remota y actualizaciones OTA firmadas con rollback).
+
+> **Estado: Fase 0 (base).** El firmware arranca y escribe en el log; el driver del radar, la red y el backend llegan en las fases siguientes. Ver [ROADMAP.md](ROADMAP.md).
+
+Es un proyecto de portfolio. El objetivo es mostrar, de punta a punta y con un alcance honesto, prácticas de IoT embebido de nivel producción.
+
+## Arquitectura
+
+```
+LD2450 --UART--> nodo radar ESP32-C3 --MQTT/mTLS--> Raspberry Pi 4B (Docker Compose)
+                 (cola de eventos en flash)         mosquitto | redis | ingest | api + dashboard + OTA
+```
+
+Lo que está construido hasta ahora: [docs/architecture.md](docs/architecture.md). Diseño objetivo de todas las fases: [docs/design.md](docs/design.md). Decisiones clave: [docs/decisions/](docs/decisions/).
+
+## Hardware
+
+| Componente | Función |
+|---|---|
+| ESP32-C3 Super Mini (4 MB de flash, sin PSRAM) | Nodo radar |
+| HLK-LD2450 | Radar de 24 GHz, hasta 3 objetivos, UART a 256000 baudios |
+| Raspberry Pi 4B | Servidor del backend y simulador de tramas por su UART |
+
+## Estructura del repositorio
+
+```
+firmware/radar-node/   aplicación ESP-IDF para el ESP32-C3
+components/            componentes ESP-IDF compartidos (la lógica pura se prueba en la PC)
+server/                backend (Docker Compose), fase 4
+tools/                 herramientas en Python: chequeos del CI, simulador, PKI, aprovisionamiento
+tests/host/            tests unitarios en C que corren en la PC (Unity + CMake)
+tests/tools/           tests con pytest de las herramientas en Python
+docs/                  arquitectura, tests, ADRs, notas de demo
+```
+
+## Inicio rápido
+
+### Firmware
+
+Requiere **ESP-IDF v5.5.7** (la versión que usa el CI).
+
+```sh
+cd firmware/radar-node
+idf.py build
+idf.py -p <PUERTO> flash monitor     # PUERTO: COM5 en Windows, /dev/ttyACM0 en Linux
+```
+
+El target (`esp32c3`), el tamaño de la flash y la tabla de particiones salen de `sdkconfig.defaults`, así que no hace falta `set-target`. La consola usa el USB-Serial-JTAG integrado de la placa: se conecta el cable USB-C y se usa el puerto que aparece.
+
+Ejemplo de salida después del arranque:
+
+```
+I (...) radar-node: boot device_id=occ-a1b2c3 fw=v0.1.0 idf=v5.5.7 reset=power_on partition=ota_0
+I (...) radar-node: chip esp32c3 rev v0.4, 1 core(s), wifi ble emb_flash, flash 4 MB
+I (...) radar-node: heap free=... min_free=...
+I (...) radar-node: alive uptime_s=10 heap_free=... heap_min_free=...
+```
+
+El valor de `reset` es el motivo del último reinicio y depende de cómo se reinició la placa. El formato del log está explicado en [docs/architecture.md](docs/architecture.md).
+
+### Tests en la PC y herramientas
+
+```sh
+# Tests unitarios en C (requiere CMake y un compilador de C)
+cmake -S tests/host -B build-host
+cmake --build build-host
+ctest --test-dir build-host --output-on-failure
+
+# Herramientas en Python (Python 3.11 o superior)
+python -m venv .venv
+. .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+ruff check . && ruff format --check . && pytest
+```
+
+Más detalles en [docs/testing.md](docs/testing.md).
+
+## Limitaciones
+
+- El LD2450 sigue como máximo 3 objetivos, así que en ambientes con más de 3 personas el conteo queda por debajo del real.
+- Fuera de alcance: Ethernet, LTE, certificación médica. El código de red pasa por `esp_netif`, así que más adelante se podría agregar otra interfaz.
+
+## Cómo contribuir
+
+Reglas de trabajo, incluido el manejo de secretos: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licencia
+
+MIT, ver [LICENSE](LICENSE).

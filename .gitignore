@@ -1,0 +1,72 @@
+# ---------------------------------------------------------------------------
+# Secretos. Nunca commitear ninguno de estos (ver CONTRIBUTING.md).
+# Los generan localmente tools/pki y tools/provision.
+# ---------------------------------------------------------------------------
+*.pem
+*.key
+*.crt
+*.cer
+*.der
+*.csr
+*.p12
+*.pfx
+*.srl
+.env
+.env.*
+!.env.example
+secrets/
+**/secrets.h
+**/wifi_credentials*
+tools/pki/out/
+tools/provision/out/
+# Las imágenes NVS de certificados que se generan contienen claves privadas.
+*certs*.bin
+*nvs_keys*.bin
+# Claves de firma (secure boot, apps firmadas, manifiestos de OTA).
+*signing_key*
+*secure_boot*key*
+*flash_encryption*key*
+
+# ---------------------------------------------------------------------------
+# ESP-IDF
+# ---------------------------------------------------------------------------
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+
+# ---------------------------------------------------------------------------
+# Builds de los tests en la PC
+# ---------------------------------------------------------------------------
+/build-host/
+cmake-build-*/
+
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# ---------------------------------------------------------------------------
+# Capturas y datos locales (las grabaciones se agregan a mano cuando se usan como fixtures de tests)
+# ---------------------------------------------------------------------------
+captures/local/
+
+# ---------------------------------------------------------------------------
+# Editores y sistema operativo
+# ---------------------------------------------------------------------------
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

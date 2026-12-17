@@ -1,0 +1,15 @@
+# Normalizar los finales de línea: el repo se edita en Windows y el CI compila en Linux.
+* text=auto eol=lf
+
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+
+*.bin  binary
+*.elf  binary
+*.png  binary
+*.jpg  binary
+*.gif  binary
+*.mp4  binary
+*.stl  binary
+*.3mf  binary
