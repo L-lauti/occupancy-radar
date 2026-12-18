@@ -1,0 +1,3 @@
+# Herramientas de desarrollo y del CI. Versiones fijas para que lo local coincida con el CI; Dependabot propone las actualizaciones.
+ruff==0.17.8
+pytest==9.2.0

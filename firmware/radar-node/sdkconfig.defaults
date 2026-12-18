@@ -1,0 +1,27 @@
+# Valores por defecto de radar-node. `sdkconfig` se genera a partir de este archivo y no se commitea.
+# Verificar los nombres de las opciones contra la versión fija de ESP-IDF: un nombre desconocido no hace fallar el build.
+
+# Target: ESP32-C3 Super Mini
+CONFIG_IDF_TARGET="esp32c3"
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+# Tabla de particiones (docs/decisions/0002-flash-partition-layout.md)
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# Consola por el USB-Serial-JTAG integrado. UART1 queda libre para el radar.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# Guardar los volcados de fallas en la flash para leerlos después (en la fase 5 se suben de forma remota).
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
+
+# Watchdog de tareas: panic (y reinicio) cuando una tarea suscripta se traba.
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_INIT=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
+
+# Build tipo release: optimizar por tamaño (dos slots OTA comparten 4 MB) y detectar desbordes de pila.
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_COMPILER_STACK_CHECK_MODE_NORM=y

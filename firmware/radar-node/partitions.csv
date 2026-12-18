@@ -1,0 +1,13 @@
+# Tabla de particiones de radar-node, flash de 4 MB (ESP32-C3 Super Mini).
+# Tamaños y justificación: docs/decisions/0002-flash-partition-layout.md
+# La tabla no se puede cambiar por OTA: congelarla antes del primer despliegue en campo.
+# Nombre,   Tipo, Subtipo,  Offset,   Tamaño,   Flags
+nvs,        data, nvs,      0x9000,   0xC000,
+otadata,    data, ota,      0x15000,  0x2000,
+phy_init,   data, phy,      0x17000,  0x1000,
+nvs_keys,   data, nvs_keys, 0x18000,  0x1000,   encrypted
+certs,      data, nvs,      0x19000,  0x7000,
+ota_0,      app,  ota_0,    0x20000,  0x1C0000,
+ota_1,      app,  ota_1,    0x1E0000, 0x1C0000,
+coredump,   data, coredump, 0x3A0000, 0x10000,
+eventq,     data, littlefs, 0x3B0000, 0x50000,

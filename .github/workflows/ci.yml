@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firmware:
+    name: Firmware (radar-node, esp32c3)
+    runs-on: ubuntu-latest
+    # ESP-IDF fijo. Mantener sincronizado con README.md y docs/design.md.
+    container: espressif/idf:v5.5.7
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # git describe necesita el historial y los tags para la versión del firmware
+
+      - name: Marcar el workspace como seguro para git (el contenedor corre con otro usuario)
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Compilar
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          idf.py -C firmware/radar-node build
+
+      - name: Verificar el tope de tamaño de la app
+        shell: bash
+        run: |
+          python3 tools/ci/check_app_size.py \
+            --partitions firmware/radar-node/partitions.csv \
+            --bin firmware/radar-node/build/radar-node.bin
+
+      - name: Subir los artefactos del build
+        uses: actions/upload-artifact@v7
+        with:
+          name: radar-node-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            firmware/radar-node/build/radar-node.bin
+            firmware/radar-node/build/radar-node.elf
+            firmware/radar-node/build/radar-node.map
+            firmware/radar-node/build/bootloader/bootloader.bin
+            firmware/radar-node/build/partition_table/partition-table.bin
+            firmware/radar-node/build/flasher_args.json
+
+  host-tests:
+    name: Tests unitarios en la PC (C, ASan + UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Configurar
+        run: cmake -S tests/host -B build-host -DCMAKE_BUILD_TYPE=Debug -DOCC_SANITIZE=ON
+
+      - name: Compilar
+        run: cmake --build build-host --parallel
+
+      - name: Correr los tests
+        run: ctest --test-dir build-host --output-on-failure
+
+  python:
+    name: Python (ruff + pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Instalar dependencias
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Formato
+        run: ruff format --check .
+
+      - name: Tests
+        run: pytest
+
+  secrets:
+    name: Escaneo de secretos (gitleaks)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
