@@ -1,3 +1,4 @@
-# Solo hace falta para tools/provision: generar la partición NVS y grabarla en la placa.
+# Para tools/provision (generar la partición NVS y grabarla en la placa) y tools/firmware
+# (firmar la imagen con espsecure, que viene con esptool, y grabar la primera app firmada).
 esptool==5.7.0
 esp-idf-nvs-partition-gen==0.4.0
