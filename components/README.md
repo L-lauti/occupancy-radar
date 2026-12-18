@@ -12,7 +12,7 @@ Regla: la lógica pura va en archivos sin headers de ESP-IDF, para que `tests/ho
 | `event_queue` | Cola de eventos persistente en LittleFS, vaciado en orden, descarte del más viejo | 4 | planificado |
 | `net` | Wi-Fi en modo estación con potencia configurable, reconexión con backoff y jitter; aprovisionamiento por BLE | 2, 4 | Wi-Fi listo, falta probarlo en la placa |
 | `mqtt_link` | Cliente esp-mqtt con mTLS, LWT y reconexión con backoff; armado de los payloads del contrato (`mqtt_msg.c`, con tests en la PC) | 2 | listo, falta probarlo en la placa |
-| `ota` | OTA por HTTPS, verificación de la firma, autotest y rollback | 2 | planificado |
+| `ota` | OTA por HTTPS con control del encabezado, sha256 y firma; autotest y rollback; respuesta guardada entre reinicios. La lógica pura (`ota_check.c`) tiene tests en la PC | 2 | listo, falta probarlo en la placa |
 | `diag` | Core dump de la última falla | 4 | planificado |
 
 La tarea que lee el radar por la UART1 y alimenta el parser está en la app (`firmware/radar-node/main/radar.c`), no en el componente: así `ld2450` no depende del driver de la UART y se prueba entero en la PC.

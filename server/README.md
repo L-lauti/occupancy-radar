@@ -104,8 +104,8 @@ docker compose exec api python -m occ_server.cli remove-device occ-a1b2c3
 
 ## Actualizar el firmware
 
-1. Compilar y firmar la imagen en la PC (la clave de firma nunca sale de ahí).
-2. En la página, **Firmware → Subir** el `.bin` de la app. El servidor lee el proyecto, la versión y el chip de la descripción que trae la propia imagen de ESP-IDF, rechaza imágenes más grandes que el slot OTA (1792 KB) y calcula el sha256.
+1. Compilar y firmar la imagen en la PC con `python -m tools.firmware sign` ([`tools/firmware`](../tools/firmware/README.md)). La clave de firma nunca sale de ahí.
+2. En la página, **Firmware → Subir** el `radar-node-signed.bin`. El servidor lee el proyecto, la versión y el chip de la descripción que trae la propia imagen de ESP-IDF, rechaza imágenes más grandes que el slot OTA (1792 KB) y calcula el sha256, que tiene que ser el mismo que mostró `sign`. El servidor no verifica la firma: la verifica el nodo antes de instalar la imagen ([ADR 0004](../docs/decisions/0004-firma-de-imagenes-sin-efuses.md)).
 3. En el detalle del dispositivo, **Actualizar firmware** y elegir la versión. El servidor solo ofrece imágenes del mismo proyecto y chip que el dispositivo.
 4. El avance se ve en el historial de comandos. Si la versión nueva no pasa la autoverificación, el dispositivo vuelve a la anterior y aparece una alerta.
 

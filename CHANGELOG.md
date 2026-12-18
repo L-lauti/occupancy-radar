@@ -30,6 +30,10 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 - En el primer arranque después de aprovisionar, el nodo apaga el Bluetooth del radar.
 - `tools/provision`: arma la partición NVS `certs` con el `.zip` del alta y el Wi-Fi, verifica que el id sea el de la placa y la graba con esptool.
 - Tests en la PC del backoff y de los payloads MQTT (con cJSON).
+- OTA en el firmware: descarga por HTTPS contra la CA del servidor, control del encabezado (chip, proyecto y versión) antes de borrar el slot, sha256 de la descarga, firma verificada por `esp_ota_end()` y avance de a 10 %. Mientras dura, rechaza los otros comandos.
+- Autotest de la versión nueva (Wi-Fi, broker y tramas del radar, con tiempo y cantidad de tramas en Kconfig). Si no pasa, el bootloader vuelve a la versión anterior y el nodo informa el motivo en `cmd/ack` después de arrancar.
+- Imágenes de la app firmadas con RSA-3072, sin secure boot por hardware ni eFuses (ADR 0004).
+- `tools/firmware`: crea la clave de firma fuera del repositorio, firma y verifica la imagen del build y graba la primera app firmada en una placa nueva.
 
 ### Cambiado
 
