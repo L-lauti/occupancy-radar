@@ -9,9 +9,9 @@ Regla: la lógica pura va en archivos sin headers de ESP-IDF, para que `tests/ho
 | `devcfg` | Identidad del dispositivo (`device_id`); credenciales y Wi-Fi de la partición `certs`; configuración en NVS y remota con versión | 0, 2, 4 | identidad y credenciales listas |
 | `ld2450` | Parser de tramas por streaming, armado de comandos, parser de ACK | 2 | listo, falta probarlo con el radar real |
 | `occupancy` | Seguimiento entre tramas, tiempo de confirmación y de espera, zonas excluidas y áreas con histéresis, línea de paso, eventos de cambio de conteo. Probado en la PC con escenarios grabados del simulador | 3 | listo, falta probarlo con el radar real |
-| `event_queue` | Cola de eventos persistente en LittleFS, vaciado en orden, descarte del más viejo | 4 | planificado |
+| `event_queue` | Cola de eventos persistente en archivos en anillo con CRC por registro, vaciado en orden, descarte del archivo más viejo, recuperación después de un corte de energía ([ADR 0005](../docs/decisions/0005-cola-de-eventos.md)). Solo stdio: tiene tests en la PC | 4 | lista; la prueba del broker detenido, pendiente en la placa de pruebas |
 | `net` | Wi-Fi en modo estación con potencia configurable, reconexión con backoff y jitter; aprovisionamiento por BLE | 2, 4 | Wi-Fi listo, falta probarlo en la placa |
-| `mqtt_link` | Cliente esp-mqtt con mTLS, LWT y reconexión con backoff; armado de los payloads del contrato (`mqtt_msg.c`, con tests en la PC) | 2 | listo, falta probarlo en la placa |
+| `mqtt_link` | Cliente esp-mqtt con mTLS, LWT y reconexión con backoff; aviso de cada PUBACK para la cola de eventos; armado de los payloads del contrato (`mqtt_msg.c`, con tests en la PC) | 2, 4 | listo, falta probarlo en la placa |
 | `ota` | OTA por HTTPS con control del encabezado, sha256 y firma; autotest y rollback; respuesta guardada entre reinicios. La lógica pura (`ota_check.c`) tiene tests en la PC | 2 | listo, falta probarlo en la placa |
 | `diag` | Core dump de la última falla | 4 | planificado |
 

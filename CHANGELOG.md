@@ -40,10 +40,17 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 - Tests en la PC de la lógica de ocupación con cuatro escenarios grabados del simulador que traen cuántas personas hay de verdad en cada trama: sin parpadeos y con el conteo a tiempo en más del 99 % de las tramas.
 - `tools/sim`: `--dropout` hace que el radar pierda de vista a alguien unas tramas, y `--truth` graba junto a las tramas cuántas personas hay de verdad.
 - La telemetría dice qué objetivos cuenta la lógica de ocupación (`counted`), y la página dibuja con un círculo hueco lo que el radar ve pero no cuenta. La página también muestra los eventos de zona y de línea de paso.
+- Cola de eventos persistente (`components/event_queue`, ADR 0005): cada evento se guarda en la partición LittleFS `eventq` antes de publicarse y sale de la cola cuando el broker lo confirma. Sin broker se acumulan unos 1700 eventos, que después salen en orden. Con la cola llena se descarta el archivo más viejo y se cuenta en `dropped`. Después de un corte de energía se recupera lo que quedó en la flash, verificando cada registro con su CRC.
+- Tests en la PC de la cola: cortes de energía, archivos cortados o dañados, cola llena, un corte de 1500 eventos y la capacidad con el tamaño del nodo.
+- `tools/faults`: revisa en Redis que, después de una falla, no falte ni se repita ningún `seq`. Procedimiento de la prueba del broker detenido en `docs/testing.md`.
+- Radar simulado en el perfil de la placa de pruebas (`CONFIG_RADAR_NODE_FAKE_RADAR`): una persona entra y sale cada 30 s, para tener eventos sin el LD2450.
 
 ### Cambiado
 
 - El conteo del nodo (`count` en la telemetría y `count_changed`) sale de la lógica de ocupación en lugar de contar los objetivos de cada trama. La tarea del radar encola todos los reportes para no perder ninguno entre dos pasadas del publisher.
+- `seq` crece de a uno, sin saltos después de un reinicio: un hueco en el servidor es un evento perdido. La primera vez que arranca esta versión queda un hueco de menos de 100, y si una OTA vuelve a la versión anterior, esta sigue sin repetir ningún `seq`.
+- La interrupción de la UART va en IRAM, para que el radar no pierda bytes mientras se borra un sector de la flash.
+- El gráfico de ocupación de la página ubica los cambios de conteo guardados por la hora del nodo, así los que llegan tarde desde la cola quedan en su lugar.
 
 - El dispositivo virtual dice "cierre inválido" en lugar de "checksum inválido": las tramas del LD2450 no tienen checksum.
 - Las notas del protocolo del LD2450 quedan contrastadas con el PDF oficial V1.03: 10 tramas por segundo, comandos válidos solo en modo configuración y cambios que toman efecto al reiniciar el radar.
