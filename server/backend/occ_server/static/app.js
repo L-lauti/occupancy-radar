@@ -174,6 +174,7 @@ const COMMAND_LABELS = {
   identify: "Identificar",
   radar_reset: "Reiniciar radar",
   ota: "Actualizar firmware",
+  crash: "Provocar falla de prueba",
 };
 
 function commandStatus(rec) {
@@ -341,6 +342,12 @@ function onLive({ type, device, data }) {
       break;
     case "commands": // se borró el historial: llegan los que quedaron en curso
       if (detail) detail.commands = data || [];
+      break;
+    case "coredump": // llegó entero el volcado de una falla
+      if (detail) detail.coredumps = [data, ...detail.coredumps.filter((c) => c.sha256 !== data.sha256)].slice(0, 5);
+      break;
+    case "coredumps": // alguien borró uno
+      if (detail) detail.coredumps = data || [];
       break;
     case "alert":
       state.alerts = [data, ...state.alerts].slice(0, 200);
@@ -595,17 +602,18 @@ async function deviceView(id) {
   markNav("flota");
   let dev;
   try {
-    const [d, events, logs, commands, firmware] = await Promise.all([
+    const [d, events, logs, commands, firmware, coredumps] = await Promise.all([
       api(`/api/devices/${id}`),
       api(`/api/devices/${id}/events?limit=100`),
       api(`/api/devices/${id}/logs?limit=200`),
       api(`/api/devices/${id}/commands`),
       api("/api/firmware"),
+      api(`/api/devices/${id}/coredumps`),
     ]);
     dev = d;
     state.devices.set(id, dev);
     state.firmware = firmware;
-    state.detail = { id, events, logs, commands };
+    state.detail = { id, events, logs, commands, coredumps };
     seedHistory(id, events);
   } catch (err) {
     setView(h("div", {}, backLink(), h("p", { text: err.message })));
@@ -626,6 +634,8 @@ async function deviceView(id) {
   const commands = h("div", { class: "table-wrap scroll" });
   const events = h("div", { class: "table-wrap scroll" });
   const logs = h("div", { class: "table-wrap scroll" });
+  const crashButton = h("button", { type: "button", class: "danger small", text: COMMAND_LABELS.crash, onclick: () => crashNow() });
+  const crashes = h("div");
 
   const current = () => state.devices.get(id) || dev;
 
@@ -748,6 +758,85 @@ async function deviceView(id) {
       : h("p", { class: "muted", text: "Todavía no se mandó ningún comando." }));
   }
 
+  // Los volcados que mandó el dispositivo después de una falla. El botón de la falla de prueba aparece
+  // solo si el firmware lo anuncia (la compilación de pruebas).
+  function renderCrashes() {
+    const d = current();
+    const cmds = d.cmds || [];
+    crashButton.hidden = !cmds.includes("crash");
+    crashButton.disabled = d.state !== "online";
+    crashButton.title = d.state === "online" ? "" : "El dispositivo no está conectado";
+    const list = state.detail.coredumps;
+    crashes.replaceChildren(list.length
+      ? h("div", {}, list.map((c) => crashItem(c)),
+        h("p", { class: "muted crash-help" },
+          "Para leer un volcado hace falta el ELF de la misma compilación: ",
+          h("code", { text: "idf.py coredump-info --core <archivo> --core-format raw" }), "."))
+      : h("p", { class: "muted", text: "Sin fallas registradas." }));
+  }
+
+  function crashItem(c) {
+    const build = state.firmware.find((f) => f.elf_sha256 && c.elf_sha256 && f.elf_sha256.startsWith(c.elf_sha256));
+    const where = [`pc ${c.pc}`, c.addr ? `dirección ${c.addr}` : null, fmtBytes(c.size)].filter(Boolean).join(" · ");
+    const bt = c.backtrace || [];
+    return h("div", { class: "crash" },
+      h("div", { class: "crash-head" },
+        h("div", { class: "crash-title" },
+          h("strong", { text: c.reason || "Motivo desconocido" }),
+          c.task ? h("span", {}, " en la tarea ", h("span", { class: "mono", text: c.task })) : null,
+          h("div", { class: "sub", title: fmtDateTime(c.rx), text: `${fmtWhen(c.rx)} · firmware ${c.fw || "desconocido"}` })),
+        h("div", { class: "toolbar" },
+          h("button", { type: "button", class: "secondary small", text: "Descargar", onclick: () => downloadCrash(c) }),
+          h("button", { type: "button", class: "danger small", text: "Borrar", onclick: () => deleteCrash(c) }))),
+      h("div", { class: "sub mono", text: where }),
+      h("div", { class: "sub", text: build
+        ? `Compilación: la del firmware ${build.version} que está subido.`
+        : `Compilación ${c.elf_sha256}: no está entre los firmware subidos.` }),
+      bt.length
+        ? h("details", { class: "table-view" },
+          h("summary", { text: c.backtrace_corrupted ? "Backtrace (cortado)" : "Backtrace" }),
+          h("pre", { class: "mono", text: bt.join(" ") }))
+        : null);
+  }
+
+  async function downloadCrash(c) {
+    const res = await run(() => api(`/api/devices/${id}/coredumps/${c.sha256}`, { raw: true }));
+    if (!res) return;
+    const match = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
+    const url = URL.createObjectURL(await res.blob());
+    const link = h("a", { href: url, download: match ? match[1] : `${id}-coredump.bin` });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  async function deleteCrash(c) {
+    const ok = await confirmDialog({
+      title: "¿Borrar este core dump?",
+      text: `Se borra el volcado de la falla del ${fmtDateTime(c.rx)}. No se puede deshacer.`,
+      confirmLabel: "Borrar",
+      danger: true,
+    });
+    if (!ok) return;
+    if (await run(() => api(`/api/devices/${id}/coredumps/${c.sha256}`, { method: "DELETE" }), "Core dump borrado")) {
+      state.detail.coredumps = state.detail.coredumps.filter((x) => x.sha256 !== c.sha256);
+      renderCrashes();
+    }
+  }
+
+  async function crashNow() {
+    const d = current();
+    const ok = await confirmDialog({
+      title: "¿Provocar una falla de prueba?",
+      text: `${d.name || d.id} se cuelga a propósito: se reinicia, vuelve a conectarse y manda el core dump de la ` +
+        "falla. Sirve para probar que el volcado llega entero.",
+      confirmLabel: "Provocar falla",
+      danger: true,
+    });
+    if (ok) run(() => api(`/api/devices/${id}/commands`, { method: "POST", json: { cmd: "crash" } }), "Falla de prueba enviada");
+  }
+
   function renderEvents() {
     const list = state.detail.events;
     events.replaceChildren(list.length
@@ -791,20 +880,25 @@ async function deviceView(id) {
           radar.node,
           h("p", { class: "muted radar-note", text: "Un círculo hueco es algo que el radar ve pero no se cuenta: un reflejo, una zona excluida o alguien que recién aparece." }),
           h("details", { class: "table-view", open: true }, h("summary", { text: "Objetivos como tabla" }), targets)),
-        h("div", { class: "card fill order-4" }, h("h2", { text: "Logs" }), logs)),
+        h("div", { class: "card fill order-5" }, h("h2", { text: "Logs" }), logs)),
       h("div", { class: "detail-col" },
         h("div", { class: "card order-2" },
           h("header", {}, h("h2", { text: "Ocupación" }), h("span", { class: "muted", text: "últimos 5 minutos" })),
           history.node,
           h("details", { class: "table-view" }, h("summary", { text: "Ver como tabla" }), history.table)),
         h("div", { class: "card order-3" }, h("h2", { text: "Comandos" }), actions, ota, historyHead, commands),
-        h("div", { class: "card fill order-5" }, h("h2", { text: "Eventos" }), events))));
+        h("div", { class: "card order-4" },
+          h("header", {}, h("h2", { text: "Fallas" }), h("span", { class: "spacer" }), crashButton),
+          h("p", { class: "muted", text: "El core dump de cada falla que reinició al dispositivo. Se guardan los últimos 5." }),
+          crashes),
+        h("div", { class: "card fill order-6" }, h("h2", { text: "Eventos" }), events))));
 
   renderHead();
   renderLive();
   renderDiag();
   renderActions();
   renderCommands();
+  renderCrashes();
   renderEvents();
   renderLogs();
 
@@ -817,11 +911,13 @@ async function deviceView(id) {
         if (!state.devices.has(id)) return;
         renderHead();
         renderActions();
+        renderCrashes();
         renderDiag();
         renderLive();
       } else if (type === "telemetry") renderLive();
       else if (type === "diag") renderDiag();
       else if (type === "command" || type === "commands") renderCommands();
+      else if (type === "coredump" || type === "coredumps") renderCrashes();
       else if (type === "event") renderEvents();
       else if (type === "log") renderLogs();
     },

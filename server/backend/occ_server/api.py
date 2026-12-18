@@ -32,7 +32,9 @@ STATIC_DIR = Path(__file__).parent / "static"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 # Tamaño de un slot OTA de la tabla de particiones del nodo (ver ADR 0002).
 MAX_FIRMWARE = 0x1C0000
-SIMPLE_COMMANDS = ("reboot", "identify", "radar_reset")
+# `crash` solo lo anuncia un firmware de pruebas (RADAR_NODE_TEST_CRASH): _send() lo rechaza si el
+# dispositivo no lo anuncia.
+SIMPLE_COMMANDS = ("reboot", "identify", "radar_reset", "crash")
 LOGIN_MAX_FAILURES = 10
 LOGIN_WINDOW = 15 * 60
 SESSION_MAX_AGE = 12 * 3600
@@ -250,6 +252,34 @@ def build_api(settings: config.Settings) -> APIRouter:
         await store.publish_live(r, "commands", device_id, kept)
         return {"deleted": deleted, "kept": kept}
 
+    @api.get("/devices/{device_id}/coredumps")
+    async def coredumps(device_id: str, user: UserDep, r: RedisDep) -> list[dict[str, Any]]:
+        await _device_or_404(r, device_id)
+        return await store.list_coredumps(r, device_id)
+
+    @api.get("/devices/{device_id}/coredumps/{sha256}")
+    async def coredump_file(device_id: str, sha256: str, user: UserDep, r: RedisDep) -> Response:
+        found = await store.get_coredump(r, device_id, sha256) if SHA256_RE.match(sha256) else None
+        if found is None:
+            raise HTTPException(404, "No existe ese core dump.")
+        meta, data = found
+        day = time.strftime("%Y%m%d-%H%M%S", time.gmtime(meta["rx"]))
+        version = re.sub(r"[^0-9A-Za-z.-]", "_", meta.get("fw") or "desconocida")
+        name = f"{device_id}-coredump-{version}-{day}.bin"
+        return Response(
+            data,
+            media_type="application/octet-stream",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
+
+    @api.delete("/devices/{device_id}/coredumps/{sha256}")
+    async def coredump_delete(device_id: str, sha256: str, user: UserDep, r: RedisDep) -> dict[str, bool]:
+        if not SHA256_RE.match(sha256) or not await store.delete_coredump(r, device_id, sha256):
+            raise HTTPException(404, "No existe ese core dump.")
+        log.info("%s borró el core dump %s de %s", user, sha256[:12], device_id)
+        await store.publish_live(r, "coredumps", device_id, await store.list_coredumps(r, device_id))
+        return {"ok": True}
+
     async def _send(
         request: Request, r: store.Redis, dev: dict[str, Any], cmd: str, args: dict[str, Any], user: str
     ) -> dict[str, Any]:
@@ -310,7 +340,15 @@ def build_api(settings: config.Settings) -> APIRouter:
 
     @api.get("/firmware")
     async def firmware_list(user: UserDep, r: RedisDep) -> list[dict[str, Any]]:
-        return await store.list_firmware(r)
+        items = await store.list_firmware(r)
+        for rec in items:
+            # Las imágenes subidas antes de la fase 4 no tienen guardado el sha256 del ELF.
+            path = settings.firmware_dir / f"{rec['sha256']}.bin"
+            if "elf_sha256" not in rec and path.is_file():
+                with path.open("rb") as f:
+                    rec["elf_sha256"] = firmware.elf_sha256(f.read(firmware.APP_DESC_OFFSET + 256))
+                await store.save_firmware(r, rec)
+        return items
 
     @api.post("/firmware")
     async def firmware_upload(file: UploadFile, user: UserDep, r: RedisDep) -> dict[str, Any]:

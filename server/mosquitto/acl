@@ -7,6 +7,9 @@ pattern write occ/v1/%u/events
 pattern write occ/v1/%u/diag
 pattern write occ/v1/%u/log
 pattern write occ/v1/%u/cmd/ack
+# El core dump de la última falla. Con MQTT 3.1.1 el broker confirma también lo que la ACL rechaza,
+# y el nodo borra el volcado cuando recibe la confirmación: sin esta línea se perdería sin llegar.
+pattern write occ/v1/%u/coredump
 pattern read occ/v1/%u/cmd
 pattern read occ/v1/%u/config
 

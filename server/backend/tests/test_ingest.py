@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import json
 import time
 from typing import Any
@@ -260,3 +262,112 @@ async def test_command_ack_updates_the_command(r: FakeAsyncRedis) -> None:
         "warning",
         "occ-a1b2c3 no pudo actualizar el firmware: volvió a la 0.2.0",
     )
+
+
+# --- core dump ---------------------------------------------------------------------------------
+
+DUMP = bytes((i * 7) % 251 for i in range(1300))  # tres partes: 512 + 512 + 276
+DUMP_SHA = hashlib.sha256(DUMP).hexdigest()
+
+
+def _dump_info(**extra: Any) -> dict[str, Any]:
+    return {
+        "v": 1,
+        "sha256": DUMP_SHA,
+        "size": len(DUMP),
+        "fw": "0.4.0",
+        "elf_sha256": "3c1f0a9be",
+        "task": "commands",
+        "pc": "0x400d5a3c",
+        "addr": "0x00000000",
+        "reason": "StoreProhibited",
+        "backtrace": ["0x400d5a3c", "0x400d6b10", "no es una dirección"],
+        "backtrace_corrupted": False,
+        **extra,
+    }
+
+
+def _dump_chunks(data: bytes = DUMP, sha: str = DUMP_SHA) -> list[dict[str, Any]]:
+    return [
+        {"v": 1, "sha256": sha, "off": off, "data": base64.b64encode(data[off : off + 512]).decode()}
+        for off in range(0, len(data), 512)
+    ]
+
+
+async def test_coredump_is_assembled_and_alerts_once(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    assert await _send(r, "coredump", _dump_info()) == "coredump:info"
+    first, second, last = _dump_chunks()
+    assert await _send(r, "coredump", first) == "coredump:part"
+    assert await _send(r, "coredump", first) == "duplicate"  # QoS 1: llega repetida
+    assert await _send(r, "coredump", second) == "coredump:part"
+    assert await _send(r, "coredump", last) == "coredump:done"
+    assert await _alerts(r) == [
+        "occ-a1b2c3 se reinició por una falla: StoreProhibited en la tarea commands (pc 0x400d5a3c)."
+    ]
+    [meta] = await store.list_coredumps(r, "occ-a1b2c3")
+    assert meta["sha256"] == DUMP_SHA and meta["size"] == len(DUMP) and meta["rx"] == NOW
+    assert meta["backtrace"] == ["0x400d5a3c", "0x400d6b10"]
+    found = await store.get_coredump(r, "occ-a1b2c3", DUMP_SHA)
+    assert found is not None and found[1] == DUMP
+    # Lo que se repite después de guardarlo (el nodo reconectó antes de recibir la confirmación).
+    assert await _send(r, "coredump", _dump_info()) == "duplicate"
+    assert await _send(r, "coredump", last) == "duplicate"
+    assert await r.keys("coredump_upload:*") == [] and await r.keys("coredump_parts:*") == []
+
+
+async def test_coredump_parts_can_arrive_before_the_summary(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    for chunk in reversed(_dump_chunks()):
+        assert await _send(r, "coredump", chunk) == "coredump:part"
+    info = _dump_info(fw=None, reason=None, task="", pc=None, backtrace=None)
+    assert await _send(r, "coredump", info) == "coredump:done"
+    assert await _alerts(r) == ["occ-a1b2c3 se reinició por una falla: motivo desconocido."]
+    [meta] = await store.list_coredumps(r, "occ-a1b2c3")
+    assert meta["fw"] is None and meta["backtrace"] == []
+
+
+async def test_damaged_coredump_is_dropped(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    other = bytes(len(DUMP))
+    assert await _send(r, "coredump", _dump_info()) == "coredump:info"
+    results = [await _send(r, "coredump", c) for c in _dump_chunks(other, DUMP_SHA)]
+    assert results[-1] == "coredump:bad"
+    assert (await _alerts(r))[-1] == "El core dump de occ-a1b2c3 llegó dañado y se descartó."
+    assert await store.list_coredumps(r, "occ-a1b2c3") == []
+    assert await r.keys("coredump_*") == []
+
+
+async def test_coredump_rejects_what_does_not_fit(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    big = base64.b64encode(bytes(ingest.COREDUMP_CHUNK_MAX + 1)).decode()
+    bad = [
+        {"v": 1, "sha256": "abc", "off": 0, "data": "AAAA"},
+        {"v": 1, "sha256": DUMP_SHA, "off": -1, "data": "AAAA"},
+        {"v": 1, "sha256": DUMP_SHA, "off": 0, "data": "no es base64!"},
+        {"v": 1, "sha256": DUMP_SHA, "off": 0, "data": ""},
+        {"v": 1, "sha256": DUMP_SHA, "off": 0, "data": big},
+        {"v": 1, "sha256": DUMP_SHA, "off": ingest.COREDUMP_MAX - 2, "data": "AAAA"},
+        _dump_info(size=ingest.COREDUMP_MAX + 1),
+        _dump_info(size=0),
+    ]
+    for msg in bad:
+        assert await _send(r, "coredump", msg) == "ignored:coredump", msg
+    assert await r.keys("coredump_*") == []
+
+
+async def test_only_the_last_coredumps_are_kept(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    shas = []
+    for i in range(store.COREDUMPS_KEPT + 2):
+        data = DUMP[:-1] + bytes([i])
+        sha = hashlib.sha256(data).hexdigest()
+        shas.append(sha)
+        assert await _send(r, "coredump", _dump_info(sha256=sha)) == "coredump:info"
+        for chunk in _dump_chunks(data, sha):
+            await _send(r, "coredump", chunk)
+    kept = [m["sha256"] for m in await store.list_coredumps(r, "occ-a1b2c3")]
+    assert kept == list(reversed(shas))[: store.COREDUMPS_KEPT]
+    assert not await store.coredump_exists(r, "occ-a1b2c3", shas[0])
+    await store.delete_device(r, "occ-a1b2c3")
+    assert await r.keys("coredump*") == []

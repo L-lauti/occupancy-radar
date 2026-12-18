@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import hashlib
 import io
 import json
 import time
@@ -272,3 +274,67 @@ def test_delete_device_clears_retained_status(logged: TestClient, publisher: Fak
     ]
     assert logged.get(f"/api/devices/{device_id}").status_code == 404
     assert logged.get("/api/alerts").json()[0]["message"] == f"lauti dio de baja {device_id}."
+
+
+def test_crash_only_to_devices_that_announce_it(
+    logged: TestClient, redis_server: fakeredis.FakeServer, publisher: FakePublisher
+) -> None:
+    device_id, _ = _add_device(logged)
+    _online(redis_server, device_id)
+    res = logged.post(f"/api/devices/{device_id}/commands", json={"cmd": "crash"})
+    assert res.status_code == 409 and "crash" in res.json()["detail"]
+    status = {
+        "v": 1,
+        "state": "online",
+        "type": "radar-node",
+        "fw": "0.4.0",
+        "hw": "esp32",
+        "cmds": ["crash"],
+    }
+    assert _ingest(redis_server, device_id, "status", status) == "status:online"
+    assert logged.post(f"/api/devices/{device_id}/commands", json={"cmd": "crash"}).status_code == 200
+    assert publisher.sent[-1]["payload"]["cmd"] == "crash"
+
+
+def test_coredumps_list_download_and_delete(logged: TestClient, redis_server: fakeredis.FakeServer) -> None:
+    device_id, _ = _add_device(logged)
+    data = bytes(range(256)) * 3
+    sha = hashlib.sha256(data).hexdigest()
+    info = {"v": 1, "sha256": sha, "size": len(data), "fw": "0.4.0/pruebas", "elf_sha256": "3c1f0a9be",
+            "task": "commands", "pc": "0x400d5a3c", "reason": "StoreProhibited"}  # fmt: skip
+    assert _ingest(redis_server, device_id, "coredump", info) == "coredump:info"
+    chunk = {"v": 1, "sha256": sha, "off": 0, "data": base64.b64encode(data).decode()}
+    assert _ingest(redis_server, device_id, "coredump", chunk) == "coredump:done"
+
+    [meta] = logged.get(f"/api/devices/{device_id}/coredumps").json()
+    assert (meta["sha256"], meta["task"], meta["elf_sha256"]) == (sha, "commands", "3c1f0a9be")
+    res = logged.get(f"/api/devices/{device_id}/coredumps/{sha}")
+    assert res.status_code == 200 and res.content == data
+    assert res.headers["content-type"] == "application/octet-stream"
+    disposition = res.headers["content-disposition"]
+    assert disposition.startswith(f'attachment; filename="{device_id}-coredump-0.4.0_pruebas-')
+    assert logged.get(f"/api/devices/{device_id}/coredumps/{'0' * 64}").status_code == 404
+    assert logged.get(f"/api/devices/{device_id}/coredumps/no-es-un-sha").status_code == 404
+    assert logged.get("/api/devices/occ-nadie/coredumps").status_code == 404
+
+    assert logged.delete(f"/api/devices/{device_id}/coredumps/{sha}").status_code == 200
+    assert logged.get(f"/api/devices/{device_id}/coredumps").json() == []
+    assert logged.delete(f"/api/devices/{device_id}/coredumps/{sha}").status_code == 404
+
+
+def test_firmware_list_fills_in_the_elf_hash_of_old_uploads(
+    logged: TestClient, redis_server: fakeredis.FakeServer
+) -> None:
+    fw = logged.post("/api/firmware", files={"file": ("a.bin", make_image())}).json()
+    assert fw["elf_sha256"] == bytes(range(32)).hex()
+
+    async def forget() -> None:
+        r = FakeAsyncRedis(server=redis_server, decode_responses=True)
+        rec = await store.get_firmware(r, fw["sha256"])
+        assert rec is not None
+        del rec["elf_sha256"]
+        await store.save_firmware(r, rec)
+
+    asyncio.run(forget())
+    [listed] = logged.get("/api/firmware").json()
+    assert listed["elf_sha256"] == bytes(range(32)).hex()

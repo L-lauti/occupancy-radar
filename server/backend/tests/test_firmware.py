@@ -16,6 +16,7 @@ def test_reads_project_version_and_chip() -> None:
     assert image.built == "Dec 17 2026 12:00:00"
     assert image.size == len(data)
     assert image.sha256 == hashlib.sha256(data).hexdigest()
+    assert image.elf_sha256 == bytes(range(32)).hex()
 
 
 def test_unknown_chip_is_reported_as_hex() -> None:

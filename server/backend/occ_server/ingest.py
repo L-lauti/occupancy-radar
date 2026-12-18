@@ -15,6 +15,9 @@ dispositivo que no manda nada en `store.STALE_AFTER` segundos.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import hashlib
 import json
 import logging
 import re
@@ -30,8 +33,10 @@ from . import config, mqtt, store
 
 log = logging.getLogger("occ_server.ingest")
 
-SUBSCRIPTIONS = ("status", "telemetry", "events", "diag", "log", "cmd/ack")
-TOPIC_RE = re.compile(r"^occ/v1/([a-z0-9][a-z0-9-]{2,31})/(status|telemetry|events|diag|log|cmd/ack)$")
+SUBSCRIPTIONS = ("status", "telemetry", "events", "diag", "log", "cmd/ack", "coredump")
+TOPIC_RE = re.compile(
+    r"^occ/v1/([a-z0-9][a-z0-9-]{2,31})/(status|telemetry|events|diag|log|cmd/ack|coredump)$"
+)
 
 TELEMETRY_TTL = 30
 UNKNOWN_ALERT_EVERY = 600
@@ -61,8 +66,17 @@ COMMAND_ACTIONS = {
     "identify": "identificarse",
     "radar_reset": "reiniciar el radar",
     "ota": "actualizar el firmware",
+    "crash": "provocar la falla de prueba",
 }
 ACK_STATUSES = ("accepted", "in_progress", "done", "failed")
+# Core dump: el volcado entero no puede pasar de COREDUMP_MAX (la partición del nodo tiene 64 KB) ni
+# cada parte de COREDUMP_CHUNK_MAX bytes. Las partes de un volcado incompleto vencen a COREDUMP_TTL.
+COREDUMP_MAX = 128 * 1024
+COREDUMP_CHUNK_MAX = 1024
+COREDUMP_TTL = 86400
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+HEX_PREFIX_RE = re.compile(r"^[0-9a-f]{1,64}$")
+ADDR_RE = re.compile(r"^0x[0-9a-f]{1,8}$")
 
 Handler = Callable[[store.Redis, str, dict[str, Any], float], Awaitable[str]]
 
@@ -362,6 +376,107 @@ async def _ack(r: store.Redis, device_id: str, msg: dict[str, Any], now: float) 
     return f"ack:{status}"
 
 
+def _addr(value: Any) -> str | None:
+    return value if isinstance(value, str) and ADDR_RE.match(value) else None
+
+
+def _coredump_info(msg: dict[str, Any]) -> dict[str, Any] | None:
+    """El resumen de la falla que manda el nodo antes del volcado, o None si no sirve."""
+    size = _int(msg.get("size"))
+    if size is None or not 0 < size <= COREDUMP_MAX:
+        return None
+    elf = msg.get("elf_sha256")
+    backtrace = msg.get("backtrace")
+    corrupted = msg.get("backtrace_corrupted")
+    return {
+        "size": size,
+        "fw": _text(msg.get("fw"), 32) or None,
+        "elf_sha256": elf if isinstance(elf, str) and HEX_PREFIX_RE.match(elf) else "",
+        "task": _text(msg.get("task"), 16),
+        "pc": _addr(msg.get("pc")),
+        "addr": _addr(msg.get("addr")),
+        "reason": _text(msg.get("reason"), 128) or None,
+        "backtrace": [a for a in backtrace[:16] if _addr(a)] if isinstance(backtrace, list) else [],
+        "backtrace_corrupted": corrupted if isinstance(corrupted, bool) else None,
+    }
+
+
+def _crash_text(device_id: str, info: dict[str, Any]) -> str:
+    where = f" en la tarea {info['task']}" if info["task"] else ""
+    pc = f" (pc {info['pc']})" if info["pc"] else ""
+    return f"{device_id} se reinició por una falla: {info['reason'] or 'motivo desconocido'}{where}{pc}."
+
+
+async def _coredump(r: store.Redis, device_id: str, msg: dict[str, Any], now: float) -> str:
+    """Arma el core dump de la última falla del nodo con el resumen y las partes, que pueden llegar en
+    cualquier orden y repetidas (QoS 1). El sha256 del volcado entero las identifica."""
+    sha = msg.get("sha256")
+    if not isinstance(sha, str) or not SHA256_RE.match(sha):
+        return "ignored:coredump"
+    if await store.coredump_exists(r, device_id, sha):
+        return "duplicate"
+    upload = f"coredump_upload:{device_id}:{sha}"
+    parts = f"coredump_parts:{device_id}:{sha}"
+    if "data" in msg:
+        off = _int(msg.get("off"))
+        data = msg.get("data")
+        if off is None or off < 0 or not isinstance(data, str):
+            return "ignored:coredump"
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except (binascii.Error, ValueError):
+            return "ignored:coredump"
+        if not 0 < len(raw) <= COREDUMP_CHUNK_MAX or off + len(raw) > COREDUMP_MAX:
+            return "ignored:coredump"
+        if not await r.hsetnx(parts, str(off), data):
+            return "duplicate"
+        await r.hincrby(upload, "received", len(raw))
+        result = "coredump:part"
+    else:
+        info = _coredump_info(msg)
+        if info is None:
+            return "ignored:coredump"
+        if not await r.hsetnx(upload, "info", json.dumps(info, ensure_ascii=False)):
+            return "duplicate"
+        # Se avisa ya: que el nodo se cayó es la noticia, el volcado es para investigarla.
+        await store.add_alert(r, device_id, "warning", _crash_text(device_id, info), now)
+        result = "coredump:info"
+    await r.expire(upload, COREDUMP_TTL)
+    await r.expire(parts, COREDUMP_TTL)
+    return await _coredump_finish(r, device_id, sha, now) or result
+
+
+async def _coredump_finish(r: store.Redis, device_id: str, sha: str, now: float) -> str | None:
+    """Si ya llegó todo, verifica el sha256 y guarda el volcado. None si todavía falta algo."""
+    upload = f"coredump_upload:{device_id}:{sha}"
+    parts = f"coredump_parts:{device_id}:{sha}"
+    raw_info, received = await r.hmget(upload, ["info", "received"])
+    if raw_info is None:
+        return None
+    info = json.loads(raw_info)
+    size = info["size"]
+    if int(received or 0) < size:
+        return None
+    image = bytearray(size)
+    covered = 0
+    for off, data in sorted((int(k), v) for k, v in (await r.hgetall(parts)).items()):
+        piece = base64.b64decode(data)
+        if off > covered or off + len(piece) > size:
+            break  # un hueco o una parte que no entra: no se puede armar
+        image[off : off + len(piece)] = piece
+        covered = max(covered, off + len(piece))
+    await r.delete(upload, parts)
+    if covered != size or hashlib.sha256(image).hexdigest() != sha:
+        await store.add_alert(
+            r, device_id, "warning", f"El core dump de {device_id} llegó dañado y se descartó.", now
+        )
+        return "coredump:bad"
+    meta = {**info, "sha256": sha, "rx": now}
+    await store.save_coredump(r, device_id, meta, bytes(image))
+    await store.publish_live(r, "coredump", device_id, meta)
+    return "coredump:done"
+
+
 HANDLERS: dict[str, Handler] = {
     "status": _status,
     "telemetry": _telemetry,
@@ -369,6 +484,7 @@ HANDLERS: dict[str, Handler] = {
     "diag": _diag,
     "log": _log,
     "cmd/ack": _ack,
+    "coredump": _coredump,
 }
 
 
