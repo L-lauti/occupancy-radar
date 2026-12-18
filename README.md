@@ -80,7 +80,6 @@ Más detalles en [docs/testing.md](docs/testing.md).
 ## Limitaciones
 
 - El LD2450 sigue como máximo 3 objetivos, así que en ambientes con más de 3 personas el conteo queda por debajo del real.
-- Fuera de alcance: Ethernet, LTE, certificación médica. El código de red pasa por `esp_netif`, así que más adelante se podría agregar otra interfaz.
 
 ## Cómo contribuir
 
