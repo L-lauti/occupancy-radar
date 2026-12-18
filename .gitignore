@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# Secretos. Nunca commitear ninguno de estos (ver CONTRIBUTING.md).
+# Secretos. Nunca commitear ninguno de estos: el CI corre gitleaks sobre todo el historial.
 # Los generan localmente el servidor (al dar de alta), tools/provision y tools/firmware.
 # ---------------------------------------------------------------------------
 *.pem

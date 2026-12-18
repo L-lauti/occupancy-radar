@@ -1,128 +1,110 @@
 # occupancy-radar
 
-Contador de ocupación IoT de código abierto: un radar mmWave HLK-LD2450 de 24 GHz leído por un ESP32-C3, que reporta por MQTT con TLS mutuo a un backend propio en una Raspberry Pi y se gestiona de forma remota como una pequeña flota (aprovisionamiento, diagnóstico, configuración remota y actualizaciones OTA firmadas con rollback).
+[![CI](https://github.com/L-lauti/occupancy-radar/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/L-lauti/occupancy-radar/actions/workflows/ci.yml)
+[![Versión](https://img.shields.io/github/v/release/L-lauti/occupancy-radar?label=versi%C3%B3n)](https://github.com/L-lauti/occupancy-radar/releases)
+[![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-blue)](LICENSE)
 
-> **Estado: fase 4 (confiabilidad).** El servidor corre en la Raspberry Pi y gestiona nodos virtuales de punta a punta: alta con un certificado por dispositivo, datos en vivo, comandos y actualizaciones de firmware con rollback. El firmware del nodo ya lee el radar, se conecta al servidor por MQTT con TLS mutuo, atiende comandos y se actualiza por OTA con imágenes firmadas y rollback; falta probarlo con la placa, que todavía no llegó. El conteo pasa por una lógica de ocupación con tiempos de confirmación y espera, zonas y línea de paso, probada en la PC con escenarios grabados del simulador. Los eventos se guardan en la flash antes de publicarse, así que sin broker o con un corte de energía no se pierden. Ver [ROADMAP.md](ROADMAP.md).
+Contador de personas con un radar de 24 GHz. Un ESP32-C3 lee el radar HLK-LD2450, calcula cuántas personas hay y lo informa a un servidor propio en una Raspberry Pi. Desde una página web se ven los datos en vivo y se administran los nodos a distancia: alta, diagnóstico, comandos y actualizaciones del firmware.
 
-Es un proyecto de portfolio. El objetivo es mostrar, de punta a punta y con un alcance honesto, prácticas de IoT embebido de nivel producción.
+Es un proyecto de portfolio: muestra de punta a punta cómo se arma un dispositivo IoT que puede quedar instalado y mantenerse sin tocarlo.
 
-## Arquitectura
+## Qué hace
 
+- **Cuenta personas sin cámaras.** El radar sigue hasta 3 personas a la vez. El nodo descarta los reflejos y confirma cada cambio antes de informarlo, así el número no parpadea.
+- **Entradas, salidas y zonas.** Si se configura, cuenta quién cruza una línea de paso y avisa cuando alguien entra o sale de un área.
+- **Página web de la flota.** Muestra en vivo dónde está cada persona, el conteo, un gráfico de ocupación y el estado de cada nodo: señal, memoria, temperatura y reinicios.
+- **Actualizaciones a distancia.** El firmware nuevo se sube en la página y el nodo solo acepta imágenes firmadas. Si la versión nueva no arranca bien, vuelve sola a la anterior.
+- **No pierde datos.** Si se cae el servidor o se corta la luz, los eventos quedan guardados en la memoria flash del nodo y salen en orden cuando vuelve la conexión.
+- **Diagnóstico de fallas.** Si el nodo se cuelga, al reiniciar manda al servidor un volcado de memoria (core dump) que muestra la línea exacta del código donde falló.
+- **Seguridad.** Cada nodo tiene su propio certificado y se conecta con TLS mutuo. Ninguna clave ni certificado entra al repositorio: el CI lo controla en cada cambio.
+
+## Cómo funciona
+
+```mermaid
+flowchart LR
+    radar["Radar LD2450"] -- UART --> nodo["Nodo ESP32-C3"]
+    subgraph pi["Raspberry Pi 4B (Docker)"]
+        broker["Broker MQTT"] --> ingesta["Ingesta y alertas"] --> redis[("Redis")]
+        redis --> web["API y página web"]
+    end
+    nodo -- "MQTT con TLS mutuo" --> broker
+    web -- "Firmware por HTTPS" --> nodo
+    navegador["Navegador"] -- HTTPS --> web
 ```
-LD2450 --UART--> nodo radar ESP32-C3 --MQTT/mTLS--> Raspberry Pi 4B (Docker Compose)
-                 (cola de eventos en flash)         mosquitto | redis | ingest | api + dashboard + OTA
-```
 
-Lo que está construido hasta ahora: [docs/architecture.md](docs/architecture.md). Diseño objetivo de todas las fases: [docs/design.md](docs/design.md). Decisiones clave: [docs/decisions/](docs/decisions/).
+1. El nodo lee el radar 10 veces por segundo y calcula cuántas personas hay.
+2. Publica el conteo, los eventos y su diagnóstico por MQTT, cifrado y con su certificado.
+3. En la Raspberry Pi, la ingesta guarda los datos y genera alertas: nodo desconectado, temperatura alta, poca memoria o una falla.
+4. La página muestra todo en vivo, y desde ahí se mandan comandos y actualizaciones.
 
-## Hardware
+Más detalle en la [arquitectura](docs/architecture.md) y en las [decisiones de diseño](docs/decisions/).
 
-| Componente | Función |
+## Requisitos
+
+**Hardware**
+
+| Componente | Para qué |
 |---|---|
-| ESP32-C3 Super Mini (4 MB de flash, sin PSRAM) | Nodo radar |
-| HLK-LD2450 | Radar de 24 GHz, hasta 3 objetivos, UART a 256000 baudios |
-| Raspberry Pi 4B | Servidor del backend y simulador de tramas por su UART |
+| ESP32-C3 Super Mini (4 MB de flash) | El nodo que lee el radar |
+| Radar HLK-LD2450 | Detecta hasta 3 personas a 24 GHz |
+| Raspberry Pi 4B, con microSD y fuente | El servidor |
+| Cables para el radar (5V, GND, TX y RX) y un cable USB-C | Conectar el radar; el USB-C alimenta la placa y sirve para grabarla |
 
-## Estructura del repositorio
+**Software**
 
-```
-firmware/radar-node/   aplicación ESP-IDF para el ESP32-C3
-components/            componentes ESP-IDF compartidos (la lógica pura se prueba en la PC)
-server/                servidor de la flota (Docker Compose): broker, ingesta, página web y OTA
-tools/                 herramientas en Python: chequeos del CI, dispositivo virtual
-tests/host/            tests unitarios en C que corren en la PC (Unity + CMake)
-tests/tools/           tests con pytest de las herramientas en Python
-server/backend/tests/  tests con pytest del servidor
-docs/                  arquitectura, tests, ADRs, notas de demo
-```
+| Dónde | Qué |
+|---|---|
+| Raspberry Pi | Raspberry Pi OS Lite de 64 bits y Docker con Compose, que instala [`setup.sh`](server/pi/setup.sh) |
+| PC | ESP-IDF v5.5.7 para compilar el firmware, y Python 3.11 o superior para grabar las credenciales y firmar las versiones |
 
-## Inicio rápido
+**Red**
 
-### Firmware
+- Wi-Fi de 2,4 GHz: el ESP32-C3 no se conecta a redes de 5 GHz.
+- El nodo y la Raspberry Pi en la misma red.
 
-Requiere **ESP-IDF v5.5.7** (la versión que usa el CI).
+## Puesta en marcha
 
-```sh
-cd firmware/radar-node
-idf.py build
-idf.py -p <PUERTO> flash monitor     # PUERTO: COM5 en Windows, /dev/ttyACM0 en Linux
-```
+1. **Servidor.** Se prepara la Raspberry Pi, se levanta con Docker Compose y se crea el usuario en `https://<IP de la Pi>/`. Paso a paso en [server/README.md](server/README.md).
+2. **Firmware.** Se compila con ESP-IDF y la primera vez se graba por USB la imagen firmada, así la placa después acepta actualizaciones a distancia. Cómo hacerlo en [tools/firmware](tools/firmware/README.md).
+3. **Alta del nodo.** En la página se agrega el dispositivo y se descarga su archivo de credenciales, que se graba en la placa junto con los datos del Wi-Fi ([tools/provision](tools/provision/README.md)). En unos segundos aparece en línea.
 
-El target (`esp32c3`), el tamaño de la flash y la tabla de particiones salen de `sdkconfig.defaults`, así que no hace falta `set-target`. La consola usa el USB-Serial-JTAG integrado de la placa: se conecta el cable USB-C y se usa el puerto que aparece.
+Desde ahí, cada versión nueva del firmware se sube en la página, en **Firmware**, y se instala en los nodos sin cables.
 
-Para conectarse al servidor, el nodo necesita sus credenciales y el Wi-Fi: se da de alta en la página, se descarga el `.zip` y se graba con [`tools/provision`](tools/provision/README.md) (pide la contraseña del Wi-Fi):
+## Versiones
 
-```sh
-python -m tools.provision occ-a1b2c3.zip --ssid MiRed --port <PUERTO>
-```
+| Versión | Qué trajo |
+|---|---|
+| [v0.5.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.5.0) | Confiabilidad: los eventos se guardan en la flash y las fallas llegan con su core dump |
+| [v0.4.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.4.0) | Lógica de ocupación: confirmación de cada cambio, zonas y línea de paso |
+| [v0.3.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.3.0) | El nodo completo: lectura del radar, Wi-Fi, MQTT con TLS mutuo y actualizaciones firmadas con vuelta atrás |
+| [v0.2.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.2.0) | El servidor y la página de la flota |
+| [v0.1.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.1.0) | La base: firmware que arranca, CI y estructura del proyecto |
 
-Ejemplo de salida después del arranque:
+Qué cambió en cada una: [Releases](https://github.com/L-lauti/occupancy-radar/releases) y [CHANGELOG](CHANGELOG.md).
 
-```
-I (...) radar-node: boot device_id=occ-a1b2c3 fw=v0.1.0 idf=v5.5.7 reset=power_on partition=ota_0
-I (...) radar-node: chip esp32c3 rev v0.4, 1 core(s), wifi ble emb_flash, flash 4 MB
-I (...) radar-node: heap free=... min_free=...
-I (...) net: wifi_connected ip=192.168.1.40 rssi=-58 down_ms=...
-I (...) mqtt: mqtt_connected connects=1
-I (...) radar-node: alive uptime_s=10 heap_free=... heap_min_free=... radar_count=1 radar_rate_hz=10.0 ... wifi=1 mqtt=1
-```
+**Estado actual:** está todo probado en una placa de pruebas ESP32 con el radar simulado, conectada al servidor en la Raspberry Pi. La **v1.0.0** llega con la prueba en el ESP32-C3 y el radar real.
 
-El valor de `reset` es el motivo del último reinicio y depende de cómo se reinició la placa. El formato del log está explicado en [docs/architecture.md](docs/architecture.md).
+## Próximos pasos
 
-Las OTA solo aceptan imágenes firmadas con la clave del proyecto, y la placa compara contra la clave de la app que tiene grabada. Por eso, para que una placa nueva acepte OTA, la primera grabación se hace con la imagen firmada y no con `idf.py flash` ([ADR 0004](docs/decisions/0004-firma-de-imagenes-sin-efuses.md), [`tools/firmware`](tools/firmware/README.md)):
+- Configurar las zonas y las frecuencias desde la página.
+- Cargar el Wi-Fi del nodo por Bluetooth, sin cable.
+- Mandar los datos también a AWS IoT Core, sin que un corte de internet afecte al sistema local.
+- Arranque seguro y flash cifrada por hardware, en una placa de repuesto.
 
-```sh
-python -m tools.firmware keygen                 # una sola vez; la clave queda fuera del repositorio
-python -m tools.firmware sign                   # firma build/radar-node.bin y muestra su sha256
-python -m tools.firmware flash --port <PUERTO>  # bootloader, particiones y la app firmada
-```
-
-Después, cada versión nueva se firma con `sign` y se sube en la página, en Firmware.
-
-### Servidor y dispositivo virtual
-
-En la Raspberry Pi, con Docker:
-
-```sh
-cd server
-cp .env.example .env          # SERVER_HOSTS: la IP de la Pi y su nombre .local
-docker compose up -d --build
-docker compose logs api | grep código    # código para crear el primer usuario
-```
-
-Después se entra a `https://<IP de la Pi>/`, se crea el usuario y se da de alta un dispositivo, que descarga su `.zip` de credenciales. Sin hardware, ese `.zip` lo usa el dispositivo virtual desde la PC:
-
-```sh
-python -m tools.virtual_device --bundle tools/virtual_device/out/occ-a1b2c3.zip
-```
-
-Paso a paso, incluida la CA para el navegador y las OTA: [server/README.md](server/README.md) y [tools/virtual_device/README.md](tools/virtual_device/README.md). Contrato MQTT: [docs/mqtt-api.md](docs/mqtt-api.md).
-
-### Tests en la PC y herramientas
-
-```sh
-# Tests unitarios en C (requiere CMake y un compilador de C)
-cmake -S tests/host -B build-host
-cmake --build build-host
-ctest --test-dir build-host --output-on-failure
-
-# Herramientas en Python (Python 3.11 o superior)
-python -m venv .venv
-. .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements-dev.txt
-ruff check . && ruff format --check . && pytest
-```
-
-Más detalles en [docs/testing.md](docs/testing.md).
+El plan por fases está en el [ROADMAP](ROADMAP.md).
 
 ## Limitaciones
 
-- El LD2450 sigue como máximo 3 objetivos, así que en ambientes con más de 3 personas el conteo queda por debajo del real.
-- El contador de entradas y salidas por línea de paso es una heurística: depende de que el radar siga a la persona de un lado al otro.
+- El LD2450 sigue como máximo 3 personas, así que con más gente el conteo queda por debajo del real.
+- El contador de entradas y salidas depende de que el radar siga a la persona de un lado de la línea al otro.
 
-## Cómo contribuir
+## Documentación
 
-Reglas de trabajo, incluido el manejo de secretos: [CONTRIBUTING.md](CONTRIBUTING.md).
+- [Arquitectura](docs/architecture.md): qué está construido y cómo se comunica.
+- [Diseño](docs/design.md): el diseño completo, el hardware y las conexiones del radar.
+- [Contrato MQTT](docs/mqtt-api.md): los mensajes entre el nodo y el servidor.
+- [Decisiones](docs/decisions/): por qué se eligió cada cosa.
+- [Pruebas](docs/testing.md): cómo se verifica cada parte.
 
 ## Licencia
 

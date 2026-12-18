@@ -4,6 +4,22 @@ Cada fase es un milestone de GitHub y tiene que poder mostrarse por sí sola.
 
 El servidor de la flota va antes que el firmware: se puede construir y mostrar sin hardware gracias al dispositivo virtual, y cuando llegue la placa el nodo real se conecta a algo que ya funciona. El contrato entre los dos está en [docs/mqtt-api.md](docs/mqtt-api.md).
 
+## Estado
+
+| Fase | Estado | Versión |
+|---|---|---|
+| 0 — Base | Hecha; falta grabar el ESP32-C3, que todavía no llegó | [v0.1.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.1.0) |
+| 1 — Servidor y gestión de la flota | Hecha | [v0.2.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.2.0) |
+| 2 — Nodo mínimo de punta a punta | Hecha en la placa de pruebas; falta el ESP32-C3 con el radar | [v0.3.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.3.0) |
+| 3 — Lógica de ocupación | Hecha | [v0.4.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.4.0) |
+| 4 — Confiabilidad | Cola de eventos y core dump hechos; faltan la configuración remota y el Wi-Fi por BLE | [v0.5.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.5.0) |
+| 5 — AWS IoT Core | Pendiente | |
+| 6 — Seguridad por hardware | Pendiente | |
+| 7 — Nodo con pantalla | Descartada | |
+| 8 — Robustez y pulido | En curso | |
+
+La v1.0.0 sale cuando el ESP32-C3 con el radar real pase las mismas pruebas que la placa de pruebas.
+
 ## Fase 0 — Base
 - Estructura del repositorio según `docs/design.md`, `.gitignore` para secretos, licencia y esqueleto del README.
 - Proyecto ESP-IDF de `radar-node` que arranca y escribe en el log por USB-Serial-JTAG.
@@ -68,7 +84,7 @@ Se descartó el 18/12/2026: un ESP32-3248S035C que mostrara el conteo, el mapa d
 ## Fase 8 — Robustez y pulido para el portfolio
 - Pruebas de fallas registradas: broker caído, Wi-Fi caído, corte de energía durante una OTA, radar desconectado.
 - `docs/requirements.md` con requisitos identificados y trazabilidad a los tests.
-- `docs/riesgos.md`: análisis de riesgos al estilo de ISO 14971 (peligro, causa, control, verificación), enlazado con los requisitos. Es una práctica tomada de la norma, no una declaración de cumplimiento.
+- `docs/riesgos.md`: análisis de riesgos (peligro, causa, control, verificación), enlazado con los requisitos.
 - README con video de demo, diagrama de arquitectura, limitaciones y ADRs.
 
 **Terminada cuando:** alguien que revisa el proyecto puede entenderlo, compilarlo y correrlo solo con el README.
