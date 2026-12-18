@@ -1,0 +1,5 @@
+## Componentes del registro de Espressif. El build los baja a managed_components/ (no se commitea) y deja la
+## versión exacta, con su hash, en dependencies.lock (sí se commitea).
+dependencies:
+  # LittleFS para la partición `eventq`, la cola de eventos (docs/decisions/0005-cola-de-eventos.md).
+  joltwallet/littlefs: "==1.23.4"

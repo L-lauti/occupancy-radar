@@ -178,6 +178,7 @@ static bool start_network(void)
         .online_payload = online,
         .on_cmd = commands_on_message,
         .on_connect = commands_on_connect,
+        .on_published = publisher_on_published,
     };
     const esp_err_t mqtt_err = online != NULL ? mqtt_link_start(&mqtt) : ESP_ERR_NO_MEM;
     mqtt_msg_free(online);

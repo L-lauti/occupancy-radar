@@ -22,6 +22,11 @@ extern "C" {
 typedef void (*mqtt_link_cmd_cb_t)(const char *data, size_t len);
 /** Se conectó (o reconectó) y ya publicó `status` online. Corre en la tarea de esp-mqtt. */
 typedef void (*mqtt_link_connect_cb_t)(void);
+/**
+ * El broker confirmó (PUBACK) el mensaje QoS 1 @p msg_id, el número que devolvió
+ * mqtt_link_publish(). Corre en la tarea de esp-mqtt: no bloquear.
+ */
+typedef void (*mqtt_link_published_cb_t)(int msg_id);
 
 typedef struct {
     const char *host;
@@ -34,6 +39,7 @@ typedef struct {
     const char *online_payload; /**< `status` que se publica en cada conexión. Se copia. */
     mqtt_link_cmd_cb_t on_cmd;
     mqtt_link_connect_cb_t on_connect;
+    mqtt_link_published_cb_t on_published;
 } mqtt_link_config_t;
 
 esp_err_t mqtt_link_start(const mqtt_link_config_t *config);
