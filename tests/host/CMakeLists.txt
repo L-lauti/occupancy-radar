@@ -45,6 +45,10 @@ add_library(devcfg_host STATIC "${COMPONENTS_DIR}/devcfg/device_id.c")
 target_include_directories(devcfg_host PUBLIC "${COMPONENTS_DIR}/devcfg/include")
 target_compile_options(devcfg_host PRIVATE ${OCC_STRICT_WARNINGS})
 
+add_library(ld2450_host STATIC "${COMPONENTS_DIR}/ld2450/ld2450.c")
+target_include_directories(ld2450_host PUBLIC "${COMPONENTS_DIR}/ld2450/include")
+target_compile_options(ld2450_host PRIVATE ${OCC_STRICT_WARNINGS})
+
 # --- Tests -----------------------------------------------------------------
 
 enable_testing()
@@ -58,3 +62,5 @@ function(occ_add_test name)
 endfunction()
 
 occ_add_test(test_device_id devcfg_host)
+occ_add_test(test_ld2450 ld2450_host)
+target_compile_definitions(test_ld2450 PRIVATE LD2450_FIXTURES_DIR="${CMAKE_CURRENT_LIST_DIR}/../fixtures/ld2450")
