@@ -25,6 +25,12 @@ En Windows sirve cualquier CMake con un compilador de C (MSVC, o GCC de MSYS2/Wi
 
 Para agregar un test: crear `tests/host/test_<nombre>.c` y registrarlo en `tests/host/CMakeLists.txt` con `occ_add_test(test_<nombre> <biblioteca>)`.
 
+## Tramas del LD2450
+
+El parser en C (`components/ld2450`) se prueba con tramas armadas en el test: válidas, con basura antes, con el cierre mal, cortadas, con un encabezado falso dentro de los datos, pegadas una tras otra y entregadas en trozos de cualquier tamaño. Además lee una captura del simulador ([`tests/fixtures/ld2450/`](../tests/fixtures/ld2450/README.md)) y tiene que encontrar exactamente las mismas tramas que el parser en Python de `tools/sim`. Si los dos se separan, falla.
+
+Para generar más datos sin el radar se usa [`tools/sim`](../tools/sim/README.md); para grabar el radar real, [`tools/capture`](../tools/capture/README.md).
+
 ## Python
 
 ```sh

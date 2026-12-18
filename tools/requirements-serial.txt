@@ -1,0 +1,2 @@
+# Solo hace falta para usar tools/sim y tools/capture con un puerto serie.
+pyserial==3.5

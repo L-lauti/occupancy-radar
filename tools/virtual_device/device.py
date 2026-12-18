@@ -350,7 +350,7 @@ class VirtualDevice:
                 await self.send("events", {**event, "count": count, "prev": self.count}, qos=1)
                 self.count = count
             if self.rng.random() < 1 / 900:
-                await self.remote_log("warning", "radar", "trama con checksum inválido, descartada")
+                await self.remote_log("warning", "radar", "trama con cierre inválido, descartada")
             await asyncio.sleep(TELEMETRY_PERIOD)
 
     async def diag_loop(self) -> None:

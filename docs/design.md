@@ -42,14 +42,23 @@ Gabinete: "LD2450 presence radar ESP32-C3 case (corner mount)" de MakerWorld. Im
 
 ## Notas sobre el protocolo del LD2450
 
-Cada detalle se tiene que verificar contra el PDF oficial del protocolo serie del HLK-LD2450 antes de depender de él.
+Lo que sigue está contrastado con dos implementaciones independientes que funcionan con el radar: el componente `ld2450` de ESPHome y el crate de Rust `ld2450-proto` 0.2.0. Falta compararlo con el PDF oficial del protocolo serie (V1.03) y con el radar real; lo que todavía es dudoso está marcado.
 
-- Trama de reporte, 30 bytes: encabezado `AA FF 03 00`, tres objetivos de 8 bytes, cierre `55 CC`.
+- Trama de reporte, 30 bytes: encabezado `AA FF 03 00`, tres objetivos de 8 bytes, cierre `55 CC`. **No tiene checksum.**
 - Cada objetivo, en little-endian: x (mm), y (mm), velocidad (cm/s), resolución de distancia (uint16, mm).
-- Particularidad del signo en x, y y velocidad: con el MSB en 1 el valor es positivo, con el MSB en 0 es negativo; la magnitud es `raw & 0x7FFF`. Un objetivo todo en cero significa que no hay objetivo.
-- Trama de comando: encabezado `FD FC FB FA`, longitud de datos uint16, palabra de comando uint16, valor, cierre `04 03 02 01`. La palabra de comando del ACK es `command | 0x0100`.
-- Comandos: habilitar configuración `0x00FF` (valor `0x0001`), terminar configuración `0x00FE`, un solo objetivo `0x0080`, varios objetivos `0x0090`, consultar modo de seguimiento `0x0091`, versión de firmware `0x00A0`, configurar baudios `0x00A1`, reset de fábrica `0x00A2`, reinicio `0x00A3`, Bluetooth `0x00A4` (encendido `0x0100`, apagado `0x0000`), MAC `0x00A5`, consultar filtro de zonas `0x00C1`, configurar filtro de zonas `0x00C2`.
-- Seguridad: el Bluetooth del radar se desactiva durante el aprovisionamiento (permite reconfigurarlo con la app del fabricante). Queda por verificar si hace falta un reinicio para que tome efecto.
+- Particularidad del signo en x, y y velocidad: con el MSB en 1 el valor es positivo, con el MSB en 0 es negativo; la magnitud es `raw & 0x7FFF`. Ejemplo de ESPHome: `0E 03 B1 86 10 00 40 01` es x = −782 mm, y = 1713 mm, velocidad = −16 cm/s, resolución = 320 mm.
+- Un objetivo con x = 0 e y = 0 es un lugar vacío.
+- Por confirmar con el radar: qué signo de la velocidad corresponde a acercarse, y si manda unas 10 tramas por segundo.
+- Trama de comando: encabezado `FD FC FB FA`, longitud uint16 (palabra de comando + valor), palabra de comando uint16, valor, cierre `04 03 02 01`.
+- ACK: misma forma; la palabra de comando es `command | 0x0100` y después viene un estado uint16 (0 = aceptado) y los datos de respuesta. La versión de firmware llega como tipo uint16, versión mayor uint16 y menor uint32, y se muestra como ESPHome: `2.04.23022511`.
+- Comandos: habilitar configuración `0x00FF` (valor 1), terminar configuración `0x00FE`, un solo objetivo `0x0080`, varios objetivos `0x0090`, consultar modo de seguimiento `0x0091`, versión de firmware `0x00A0`, configurar baudios `0x00A1` (índice: 5 = 115200, 7 = 256000), reset de fábrica `0x00A2`, reinicio `0x00A3`, Bluetooth `0x00A4` (valor 1 encendido, 0 apagado), MAC `0x00A5`, consultar filtro de zonas `0x00C1`, configurar filtro de zonas `0x00C2` (26 bytes). Todos los valores son uint16 little-endian.
+- Los comandos van entre "habilitar configuración" y "terminar configuración", como hace ESPHome. Falta ver si el radar sigue mandando reportes mientras tanto; la tarea del firmware los procesa igual.
+- ESPHome reinicia el radar después de cambiar el Bluetooth, los baudios o hacer el reset de fábrica, así que lo más probable es que esos cambios recién tomen efecto con el reinicio.
+- Seguridad: el Bluetooth del radar se desactiva durante el aprovisionamiento, porque con él cualquiera cerca puede reconfigurarlo con la app del fabricante.
+
+### Consecuencia de no tener checksum
+
+El parser descarta las tramas con el cierre o el largo mal y se resincroniza, pero un bit cambiado dentro de una trama con el encabezado y el cierre correctos pasa como dato válido. La captura del simulador `tests/fixtures/ld2450/sim-ghost-corrupt.bin` lo muestra: en un lugar vacío (todo en cero) cambia el bit 13 de y, y aparece un objetivo en x = 0, y = −8192 mm, detrás del radar y más lejos que su alcance (unos 6 m según el fabricante). Por eso el componente `occupancy` (fase 3) tiene que filtrar posiciones y velocidades imposibles y saltos entre tramas, en lugar de confiar en cada trama.
 
 ## Vista general del sistema
 
@@ -84,7 +93,8 @@ docs/                arquitectura, diseño, mqtt-api, seguridad, tests, requisit
 ## Diseño del firmware
 
 - ESP-IDF v5.5.7, fijado en el CI (`.github/workflows/ci.yml`), en el README y en este archivo; se cambian juntos. C11. Los componentes exponen APIs pequeñas y fáciles de testear.
-- Tareas: `radar_rx` (cola de eventos del driver UART) → `occupancy` → `publisher`. Watchdog de tareas habilitado. Nada bloqueante dentro de los callbacks.
+- Tareas: `radar` → `occupancy` → `publisher`. Watchdog de tareas habilitado. Nada bloqueante dentro de los callbacks.
+- La tarea `radar` es la única que toca la UART1 y el parser: lee de a 64 bytes con un timeout de 50 ms, deja el último reporte en una cola de un elemento (`xQueueOverwrite`) que los demás leen sin bloquear, y cuenta tramas válidas e inválidas, bytes descartados y silencios del radar (más de 2 s sin tramas). Al arrancar le pide la versión de firmware; si el radar no contesta, lo avisa en el log con los pines a revisar.
 - Identidad del dispositivo: `device_id = "occ-" + últimos 3 bytes de la MAC, en hexadecimal`.
 - Tabla de particiones para 4 MB: nvs, otadata, phy_init, ota_0, ota_1, una partición NVS dedicada a los certificados y una partición LittleFS para la cola de eventos. Tamaños y justificación en el [ADR 0002](decisions/0002-flash-partition-layout.md).
 
@@ -154,7 +164,7 @@ Los payloads son JSON con `v` (versión del esquema), `ts` y `seq` cuando corres
 
 ## Tests
 
-- Tests unitarios en la PC para `ld2450`, `occupancy` y la lógica de la cola (Unity; target `linux` de ESP-IDF o CMake directo).
+- Tests unitarios en la PC para `ld2450`, `occupancy` y la lógica de la cola (Unity con CMake directo). El parser en C y el de Python del simulador se comparan con la misma captura: tienen que encontrar exactamente las mismas tramas.
 - pytest para el backend.
 - Integración: simulador → dispositivo → broker → verificaciones en Redis.
 - Pruebas de fallas con resultados registrados en `docs/testing.md`.

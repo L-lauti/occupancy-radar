@@ -5,6 +5,7 @@ pytest-asyncio==1.5.0
 fakeredis==2.41.0
 httpx2==2.18.1
 
-# Dependencias del backend y del dispositivo virtual, para correr sus tests.
+# Dependencias del backend, del dispositivo virtual y del puerto serie, para correr sus tests.
 -r server/backend/requirements.txt
 -r tools/virtual_device/requirements.txt
+-r tools/requirements-serial.txt

@@ -5,6 +5,35 @@ menu "radar-node"
         range 1 3600
         default 10
         help
-            El nodo escribe en la consola el uptime y el uso de heap una vez por periodo.
+            El nodo escribe en la consola el uptime, el uso de heap y los contadores del radar una vez
+            por periodo.
+
+    menu "Radar LD2450"
+
+        config RADAR_NODE_LD2450_RX_GPIO
+            int "GPIO de recepción (va al TX del radar)"
+            range 0 21
+            default 20
+            help
+                Entrada de la UART1. En el ESP32-C3 Super Mini es el pin marcado RX (GPIO20).
+                Evitar GPIO2, GPIO8 y GPIO9: son pines de arranque.
+
+        config RADAR_NODE_LD2450_TX_GPIO
+            int "GPIO de transmisión (va al RX del radar)"
+            range 0 21
+            default 21
+            help
+                Salida de la UART1. En el ESP32-C3 Super Mini es el pin marcado TX (GPIO21).
+                Al arrancar, la ROM del ESP32-C3 escribe su log por este pin antes de que la app
+                configure la UART1, así que el radar recibe unos bytes que no forman una trama.
+                Falta confirmar con el hardware que el radar los ignora.
+
+        config RADAR_NODE_LD2450_BAUD
+            int "Velocidad de la UART (baudios)"
+            default 256000
+            help
+                Velocidad de fábrica del LD2450. Si se cambia en el radar, hay que cambiarla acá.
+
+    endmenu
 
 endmenu

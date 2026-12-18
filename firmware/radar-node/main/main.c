@@ -1,10 +1,10 @@
 /*
- * radar-node, fase 0.
+ * radar-node, fase 2 (en curso).
  *
- * Arranca, escribe en el log un banner de identidad y después un latido
- * periódico por la consola USB-Serial-JTAG. Las fases siguientes agregan el
- * driver del LD2450, la lógica de ocupación, la red, el aprovisionamiento y
- * la OTA.
+ * Arranca, escribe en el log un banner de identidad, empieza a leer el LD2450
+ * por la UART1 y después escribe un latido periódico por la consola
+ * USB-Serial-JTAG con los contadores del radar. Lo que falta de la fase 2 es
+ * la red, el aprovisionamiento y la OTA.
  *
  * Las líneas del log usan pares clave=valor (en inglés) para que las
  * herramientas puedan parsearlas.
@@ -26,6 +26,7 @@
 #include "sdkconfig.h"
 
 #include "device_id.h"
+#include "radar.h"
 
 static const char *TAG = "radar-node";
 
@@ -105,11 +106,30 @@ void app_main(void)
 {
     log_boot_banner();
 
+    const esp_err_t radar_err = radar_start();
+    if (radar_err != ESP_OK) {
+        /* Sin radar el nodo sigue arrancando: más adelante igual informa su estado por la red. */
+        ESP_LOGE(TAG, "radar_start_failed err=%s", esp_err_to_name(radar_err));
+    }
+
     const TickType_t period = pdMS_TO_TICKS(CONFIG_RADAR_NODE_HEARTBEAT_PERIOD_S * 1000);
+    uint32_t prev_reports = 0;
     for (;;) {
         vTaskDelay(period);
         const int64_t uptime_s = esp_timer_get_time() / 1000000;
-        ESP_LOGI(TAG, "alive uptime_s=%" PRId64 " heap_free=%" PRIu32 " heap_min_free=%" PRIu32,
-                 uptime_s, esp_get_free_heap_size(), esp_get_minimum_free_heap_size());
+        radar_stats_t radar;
+        radar_get_stats(&radar);
+        radar_sample_t sample;
+        const int count = radar_latest(&sample) ? sample.report.count : -1;
+        /* Tramas por segundo con un decimal: el LD2450 debería mandar unas 10. */
+        const uint32_t rate_x10 = (radar.parser.reports - prev_reports) * 10U / CONFIG_RADAR_NODE_HEARTBEAT_PERIOD_S;
+        prev_reports = radar.parser.reports;
+        ESP_LOGI(TAG,
+                 "alive uptime_s=%" PRId64 " heap_free=%" PRIu32 " heap_min_free=%" PRIu32 " radar_count=%d"
+                 " radar_rate_hz=%" PRIu32 ".%" PRIu32 " radar_reports=%" PRIu32 " radar_bad=%" PRIu32
+                 " radar_skipped=%" PRIu32 " radar_silences=%" PRIu32,
+                 uptime_s, esp_get_free_heap_size(), esp_get_minimum_free_heap_size(), count, rate_x10 / 10,
+                 rate_x10 % 10, radar.parser.reports, radar.parser.bad_frames, radar.parser.skipped_bytes,
+                 radar.silences);
     }
 }

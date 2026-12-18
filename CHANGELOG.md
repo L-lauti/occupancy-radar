@@ -20,7 +20,12 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 - Ingesta con deduplicación de eventos por `seq` y alertas por desconexión, temperatura, memoria, cola desbordada y comandos fallidos.
 - Dispositivo virtual en Python para probar el servidor sin hardware, incluida una OTA que falla y vuelve atrás.
 - Documentación del contrato MQTT (`docs/mqtt-api.md`) y ADR 0003 sobre el alta con certificados.
+- Componente `ld2450`: parser de tramas por streaming que se resincroniza ante bytes inválidos, decodificación del signo, armado de comandos y lectura de ACK, sin dependencias de ESP-IDF y con tests en la PC.
+- El firmware lee el LD2450 por la UART1 (pines y baudios configurables en Kconfig), consulta su versión de firmware al arrancar y suma al latido el conteo, las tramas por segundo, las tramas inválidas y los silencios del radar.
+- `tools/sim`: generador de tramas del LD2450 con escenarios (vacío, personas caminando, personas quietas, reflejo fantasma) y tramas dañadas, hacia un archivo o un puerto serie, que contesta los comandos como el radar.
+- `tools/capture`: graba las tramas del radar real con un resumen en `.json` para usarlas en los tests.
 
 ### Cambiado
 
+- El dispositivo virtual dice "cierre inválido" en lugar de "checksum inválido": las tramas del LD2450 no tienen checksum.
 - El roadmap pone el servidor de la flota antes que el firmware y suma una fase para AWS IoT Core.

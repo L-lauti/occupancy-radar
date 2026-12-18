@@ -1,0 +1,211 @@
+/*
+ * Tarea del radar: lee la UART1, separa las tramas con el parser de
+ * components/ld2450 y publica el último reporte en un buzón de un elemento.
+ * Solo esta tarea toca la UART y el parser; los demás leen el buzón y los
+ * contadores.
+ */
+#include "radar.h"
+
+#include <inttypes.h>
+#include <string.h>
+
+#include "driver/uart.h"
+#include "esp_check.h"
+#include "esp_log.h"
+#include "esp_task_wdt.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "sdkconfig.h"
+
+#define RADAR_UART UART_NUM_1
+/* El radar manda unos 300 B/s; 1 KB alcanza para varios segundos sin leer. */
+#define RX_BUF_SIZE 1024
+#define READ_CHUNK 64
+#define READ_TIMEOUT_MS 50
+#define ACK_TIMEOUT_MS 500
+/* Sin tramas válidas durante este tiempo, el radar se considera callado. */
+#define SILENCE_US (2 * 1000 * 1000)
+#define TASK_STACK 4096
+#define TASK_PRIORITY 5
+
+static const char *TAG = "radar";
+
+static QueueHandle_t s_latest;
+static ld2450_parser_t s_parser;
+static portMUX_TYPE s_stats_lock = portMUX_INITIALIZER_UNLOCKED;
+static radar_stats_t s_stats;
+static uint8_t s_last_count = UINT8_MAX;
+
+static void log_report(const ld2450_report_t *report)
+{
+    for (unsigned i = 0; i < LD2450_MAX_TARGETS; ++i) {
+        if ((report->present_mask & (1u << i)) == 0) {
+            continue;
+        }
+        const ld2450_target_t *t = &report->targets[i];
+        ESP_LOGI(TAG, "target slot=%u x_mm=%d y_mm=%d speed_cm_s=%d res_mm=%u", i, t->x_mm, t->y_mm,
+                 t->speed_cm_s, t->resolution_mm);
+    }
+}
+
+static void handle_report(const ld2450_report_t *report)
+{
+    const radar_sample_t sample = {.report = *report, .timestamp_us = esp_timer_get_time()};
+    xQueueOverwrite(s_latest, &sample);
+
+    if (report->count != s_last_count) {
+        ESP_LOGI(TAG, "count=%u prev=%d", report->count, s_last_count == UINT8_MAX ? -1 : s_last_count);
+        log_report(report);
+        s_last_count = report->count;
+    }
+}
+
+/*
+ * Lee lo que haya en la UART (hasta READ_TIMEOUT_MS) y procesa las tramas.
+ * Si llega el ACK del comando `wait_cmd`, lo copia en `ack` y devuelve true.
+ */
+static bool pump(uint16_t wait_cmd, ld2450_ack_t *ack)
+{
+    uint8_t buf[READ_CHUNK];
+    const int n = uart_read_bytes(RADAR_UART, buf, sizeof(buf), pdMS_TO_TICKS(READ_TIMEOUT_MS));
+    if (n <= 0) {
+        return false;
+    }
+
+    bool got_ack = false;
+    size_t off = 0;
+    ld2450_frame_t frame;
+    do {
+        off += ld2450_parser_feed(&s_parser, buf + off, (size_t)n - off, &frame);
+        if (frame.type == LD2450_FRAME_REPORT) {
+            handle_report(&frame.report);
+        } else if (frame.type == LD2450_FRAME_ACK) {
+            if (ack != NULL && frame.ack.command == wait_cmd) {
+                *ack = frame.ack;
+                got_ack = true;
+            } else {
+                ESP_LOGW(TAG, "ack_unexpected cmd=0x%04X status=%u", frame.ack.command, frame.ack.status);
+            }
+        }
+    } while (frame.type != LD2450_FRAME_NONE);
+
+    taskENTER_CRITICAL(&s_stats_lock);
+    s_stats.parser = s_parser.stats;
+    s_stats.uart_bytes += (uint32_t)n;
+    taskEXIT_CRITICAL(&s_stats_lock);
+    return got_ack;
+}
+
+/* Manda un comando y espera su ACK. Las tramas de reporte que lleguen mientras tanto se procesan igual. */
+static bool command(uint16_t cmd, const uint8_t *value, size_t value_len, ld2450_ack_t *ack)
+{
+    uint8_t frame[LD2450_CMD_MAX_LEN];
+    const size_t len = ld2450_build_command(cmd, value, value_len, frame, sizeof(frame));
+    if (len == 0 || uart_write_bytes(RADAR_UART, frame, len) != (int)len) {
+        return false;
+    }
+    const int64_t deadline = esp_timer_get_time() + (int64_t)ACK_TIMEOUT_MS * 1000;
+    while (esp_timer_get_time() < deadline) {
+        esp_task_wdt_reset();
+        if (pump(cmd, ack)) {
+            if (ack->status != 0) {
+                ESP_LOGW(TAG, "command_rejected cmd=0x%04X status=%u", cmd, ack->status);
+                return false;
+            }
+            return true;
+        }
+    }
+    ESP_LOGW(TAG, "command_timeout cmd=0x%04X", cmd);
+    return false;
+}
+
+static void query_firmware_version(void)
+{
+    ld2450_ack_t ack;
+    const uint8_t enable[] = {0x01, 0x00};
+    if (!command(LD2450_CMD_ENABLE_CONFIG, enable, sizeof(enable), &ack)) {
+        ESP_LOGW(TAG, "radar_no_answer: revisar cables (TX del radar a GPIO%d) y baudios",
+                 CONFIG_RADAR_NODE_LD2450_RX_GPIO);
+        return;
+    }
+    char version[LD2450_FW_VERSION_BUF_SIZE];
+    if (command(LD2450_CMD_READ_FIRMWARE, NULL, 0, &ack) &&
+        ld2450_ack_firmware_version(&ack, version, sizeof(version))) {
+        ESP_LOGI(TAG, "radar_fw version=%s", version);
+    }
+    if (!command(LD2450_CMD_END_CONFIG, NULL, 0, &ack)) {
+        ESP_LOGW(TAG, "end_config_failed: el radar puede quedar sin reportar hasta reiniciarlo");
+    }
+}
+
+static void radar_task(void *arg)
+{
+    (void)arg;
+    ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
+    query_firmware_version();
+
+    int64_t last_frame_us = esp_timer_get_time();
+    bool silent = false;
+    for (;;) {
+        esp_task_wdt_reset();
+        const uint32_t before = s_parser.stats.reports;
+        pump(0, NULL);
+        const int64_t now = esp_timer_get_time();
+        if (s_parser.stats.reports != before) {
+            if (silent) {
+                ESP_LOGI(TAG, "radar_back silent_ms=%" PRId64, (now - last_frame_us) / 1000);
+                silent = false;
+            }
+            last_frame_us = now;
+        } else if (!silent && now - last_frame_us > SILENCE_US) {
+            silent = true;
+            taskENTER_CRITICAL(&s_stats_lock);
+            s_stats.silences++;
+            taskEXIT_CRITICAL(&s_stats_lock);
+            ESP_LOGW(TAG, "radar_silent ms=%" PRId64, (now - last_frame_us) / 1000);
+        }
+    }
+}
+
+esp_err_t radar_start(void)
+{
+    s_latest = xQueueCreate(1, sizeof(radar_sample_t));
+    if (s_latest == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    ld2450_parser_init(&s_parser);
+
+    const uart_config_t config = {
+        .baud_rate = CONFIG_RADAR_NODE_LD2450_BAUD,
+        .data_bits = UART_DATA_8_BITS,
+        .parity = UART_PARITY_DISABLE,
+        .stop_bits = UART_STOP_BITS_1,
+        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
+        .source_clk = UART_SCLK_DEFAULT,
+    };
+    ESP_RETURN_ON_ERROR(uart_driver_install(RADAR_UART, RX_BUF_SIZE, 0, 0, NULL, 0), TAG, "uart_driver_install");
+    ESP_RETURN_ON_ERROR(uart_param_config(RADAR_UART, &config), TAG, "uart_param_config");
+    ESP_RETURN_ON_ERROR(uart_set_pin(RADAR_UART, CONFIG_RADAR_NODE_LD2450_TX_GPIO, CONFIG_RADAR_NODE_LD2450_RX_GPIO,
+                                     UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE),
+                        TAG, "uart_set_pin");
+    if (xTaskCreate(radar_task, "radar", TASK_STACK, NULL, TASK_PRIORITY, NULL) != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
+    ESP_LOGI(TAG, "uart=1 rx_gpio=%d tx_gpio=%d baud=%d", CONFIG_RADAR_NODE_LD2450_RX_GPIO,
+             CONFIG_RADAR_NODE_LD2450_TX_GPIO, CONFIG_RADAR_NODE_LD2450_BAUD);
+    return ESP_OK;
+}
+
+bool radar_latest(radar_sample_t *out)
+{
+    return s_latest != NULL && out != NULL && xQueuePeek(s_latest, out, 0) == pdTRUE;
+}
+
+void radar_get_stats(radar_stats_t *out)
+{
+    taskENTER_CRITICAL(&s_stats_lock);
+    *out = s_stats;
+    taskEXIT_CRITICAL(&s_stats_lock);
+}

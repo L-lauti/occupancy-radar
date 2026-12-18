@@ -107,7 +107,7 @@ Los umbrales tienen histéresis para que un valor que oscila en el borde no gene
 ### `log`
 
 ```json
-{"v": 1, "ts": 1765990010.2, "level": "warning", "tag": "radar", "msg": "trama con checksum inválido, descartada"}
+{"v": 1, "ts": 1765990010.2, "level": "warning", "tag": "radar", "msg": "trama con cierre inválido, descartada"}
 ```
 
 `level` es `debug`, `info`, `warning` o `error`. El servidor guarda los últimos 1000 de cada dispositivo.
