@@ -32,7 +32,7 @@ Las ACL del broker (`server/mosquitto/acl`) dejan que cada dispositivo publique 
 |---|---|---|---|---|
 | `status` | dispositivo → servidor | 1 | sí | al conectarse, antes de un reinicio planificado y como testamento |
 | `telemetry` | dispositivo → servidor | 0 | no | 2 veces por segundo |
-| `events` | dispositivo → servidor | 1 | no | cuando cambia el conteo |
+| `events` | dispositivo → servidor | 1 | no | cuando cambia el conteo, el de un área o alguien cruza la línea de paso |
 | `diag` | dispositivo → servidor | 1 | no | cada 30 s |
 | `log` | dispositivo → servidor | 1 | no | mensajes de log que valen la pena ver de forma remota |
 | `cmd` | servidor → dispositivo | 1 | no | cuando alguien manda un comando desde la página |
@@ -78,18 +78,32 @@ El testamento no alcanza en todos los casos. Si el broker se reinicia (por ejemp
 ### `telemetry`
 
 ```json
-{"v": 1, "ts": 1765990000.5, "count": 2,
- "targets": [{"x": -420, "y": 1830, "speed": 0, "res": 360},
-             {"x": 610, "y": 2950, "speed": -12, "res": 360}]}
+{"v": 1, "ts": 1765990000.5, "count": 1,
+ "targets": [{"x": -420, "y": 1830, "speed": 0, "res": 360, "counted": true},
+             {"x": 1500, "y": 4200, "speed": 0, "res": 360, "counted": false}]}
 ```
 
-Hasta 3 objetivos, el límite del LD2450. `x` (lateral) e `y` (hacia adelante) en mm desde el radar, `speed` en cm/s y `res`, la resolución de distancia en mm, tal como los entrega el radar después de decodificar el signo. El servidor guarda solo la última telemetría de cada dispositivo, durante 30 s.
+Hasta 3 objetivos, el límite del LD2450. `x` (lateral) e `y` (hacia adelante) en mm desde el radar, `speed` en cm/s y `res`, la resolución de distancia en mm, tal como los entrega el radar después de decodificar el signo.
+
+`count` no es la cantidad de objetivos: es el conteo de la lógica de ocupación ([design.md](design.md#lógica-de-ocupación)), el mismo que el último `count_changed`. Puede ser menor (un reflejo, alguien que recién aparece y todavía no se confirmó) o mayor (una persona quieta que el radar dejó de ver hace menos de 2,5 s). `counted` dice si ese objetivo es una de las personas contadas. Un firmware anterior a la fase 3 no lo manda, y el servidor lo guarda como `null`.
+
+El servidor guarda solo la última telemetría de cada dispositivo, durante 30 s.
 
 ### `events`
 
 ```json
 {"v": 1, "ts": 1765990003.0, "seq": 418, "type": "count_changed", "count": 3, "prev": 2}
+{"v": 1, "ts": 1765990003.0, "seq": 419, "type": "zone_changed", "zone": "escritorio", "count": 1, "prev": 0}
+{"v": 1, "ts": 1765990011.4, "seq": 420, "type": "line_crossed", "dir": "in"}
 ```
+
+| `type` | Cuándo | Campos |
+|---|---|---|
+| `count_changed` | Cambió cuántas personas hay. | `count`, `prev` |
+| `zone_changed` | Cambió cuántas personas hay en un área del menuconfig. | `zone` (su nombre), `count`, `prev` |
+| `line_crossed` | Una persona contada cruzó la línea de paso. | `dir`: `in` o `out` |
+
+Los tres los genera la lógica de ocupación, que pide que un cambio se sostenga 300 ms antes de mandarlo: un conteo que va y vuelve en una trama no genera eventos. Las áreas y la línea solo existen si se configuraron (`Ocupacion` en el menuconfig).
 
 `seq` crece de a uno y sobrevive a los reinicios. Con QoS 1 el broker puede entregar un evento más de una vez, así que el servidor descarta los repetidos por `(id, seq)` y recuerda los últimos 5000 de cada dispositivo. El historial de la página se arma con estos eventos.
 

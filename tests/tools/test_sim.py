@@ -1,14 +1,18 @@
 import itertools
 import logging
 import random
+import shlex
 import struct
+from pathlib import Path
 
 import pytest
 
 from tools.sim import frames as f
 from tools.sim.radar import STATUS_FAIL, STATUS_OK, RadarState
-from tools.sim.run import generate, main, serve
-from tools.sim.scenarios import SCENARIOS, damage, frames_for, report_stream
+from tools.sim.run import generate, generate_with_truth, main, serve
+from tools.sim.scenarios import SCENARIOS, Dropout, damage, frames_for, people_in, report_stream
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 # Ejemplo de objetivo que documenta ESPHome (el mismo que usan los tests de components/ld2450).
 REFERENCE_TARGET = bytes.fromhex("0E03B18610004001")
@@ -164,6 +168,71 @@ def test_damage_rejects_bad_rate():
         list(damage([b"x"], random.Random(), 1.5))
 
 
+class FixedRng:
+    """Azar a medida para Dropout: en qué tramas esconde a alguien; siempre al primero y por 4 tramas."""
+
+    def __init__(self, hits: list[bool]) -> None:
+        self.hits = hits
+
+    def random(self) -> float:
+        return 0.0 if self.hits.pop(0) else 1.0
+
+    def choice(self, seq):
+        return seq[0]
+
+    def randint(self, a: int, b: int) -> int:
+        return 4
+
+
+def test_dropout_hides_the_same_person_while_they_walk():
+    hide = Dropout(FixedRng([True] + [False] * 5), 0.5)
+    seated = f.Target(2000, 3000)
+    seen = [hide([f.Target(0, 1000 + 100 * i), seated]) for i in range(6)]
+    assert seen[:4] == [[seated]] * 4
+    assert seen[4:] == [[f.Target(0, 1400), seated], [f.Target(0, 1500), seated]]
+
+
+def test_dropout_forgets_someone_who_left():
+    hide = Dropout(FixedRng([True, False, False]), 0.5)
+    seated = f.Target(2000, 3000)
+    assert hide([f.Target(0, 1000), seated]) == [seated]
+    assert hide([seated]) == [seated]  # se fue del campo: no se esconde a otro en su lugar
+    assert hide([f.Target(0, 1000), seated]) == [f.Target(0, 1000), seated]
+
+
+def test_dropout_with_rate_zero_changes_nothing():
+    hide = Dropout(random.Random(1), 0.0)
+    for targets in itertools.islice(SCENARIOS["people"](random.Random(3)), 500):
+        assert hide(targets) == targets
+
+
+def test_dropout_rejects_bad_rate():
+    with pytest.raises(ValueError):
+        Dropout(random.Random(), -0.1)
+
+
+def test_truth_counts_people_but_not_the_reflection():
+    targets = [f.Target(0, 1000), f.Target(1500, 4200, ghost=True)]
+    assert people_in(targets) == 1
+    # El reflejo es solo para el simulador: en la trama es un objetivo más.
+    assert f.encode_report(targets) == f.encode_report([f.Target(0, 1000), f.Target(1500, 4200)])
+
+
+def test_generate_with_truth_counts_before_hiding_and_without_reflections():
+    ghost_seen = hidden = 0
+    for frame, people in itertools.islice(generate_with_truth("ghost", 4, 0.0, 0.2), 3000):
+        seen = len(f.decode_report(frame).targets)
+        ghost_seen += seen > people
+        hidden += seen < people
+    assert ghost_seen > 100
+    assert hidden > 100
+
+
+def test_generate_is_the_same_stream_without_the_truth():
+    a = [frame for frame, _ in itertools.islice(generate_with_truth("people", 9, 0.1, 0.05), 300)]
+    assert a == list(itertools.islice(generate("people", 9, 0.1, 0.05), 300))
+
+
 # --- Radar simulado -----------------------------------------------------------------------------
 
 
@@ -264,3 +333,46 @@ def test_main_serves_a_loopback_port():
 def test_main_rejects_bad_corrupt_rate(tmp_path):
     with pytest.raises(SystemExit):
         main(["--out", str(tmp_path / "x.bin"), "--corrupt", "2"])
+
+
+def test_main_writes_the_truth_next_to_the_frames(tmp_path):
+    out, truth = tmp_path / "people.bin", tmp_path / "people.truth"
+    args = ["--out", str(out), "--truth", str(truth), "--seconds", "30", "--seed", "1", "--dropout", "0.1"]
+    assert main(args) == 0
+    lines = [tuple(map(int, line.split())) for line in truth.read_text(encoding="ascii").splitlines()]
+    assert len(lines) == frames_for(30)
+    ends = [end for end, _ in lines]
+    assert ends == sorted(ends) and ends[-1] == out.stat().st_size
+    assert all(0 <= people <= f.MAX_TARGETS for _, people in lines)
+
+
+def test_main_rejects_truth_without_a_file():
+    with pytest.raises(SystemExit):
+        main(["--port", "loop://", "--truth", "x.truth"])
+
+
+# Los comandos con los que se grabaron las capturas de tests/fixtures: si el simulador cambia y deja de
+# repetirlas, los tests del firmware siguen andando con datos que ya no se pueden regenerar.
+RECORDED = [
+    ("ld2450/sim-ghost-corrupt", "--scenario ghost --seconds 60 --seed 42 --corrupt 0.05", False),
+    ("occupancy/empty-corrupt", "--scenario empty --seconds 30 --seed 1 --corrupt 0.05", True),
+    ("occupancy/still-corrupt", "--scenario still --seconds 60 --seed 2 --corrupt 0.05", True),
+    (
+        "occupancy/people-dropout",
+        "--scenario people --seconds 600 --seed 3 --dropout 0.03 --corrupt 0.02",
+        True,
+    ),
+    ("occupancy/ghost-corrupt", "--scenario ghost --seconds 300 --seed 4 --corrupt 0.05", True),
+]
+
+
+@pytest.mark.parametrize(("name", "command", "with_truth"), RECORDED, ids=[r[0] for r in RECORDED])
+def test_recorded_fixtures_can_be_regenerated(tmp_path, name, command, with_truth):
+    out, truth = tmp_path / "x.bin", tmp_path / "x.truth"
+    args = [*shlex.split(command), "--out", str(out)]
+    if with_truth:
+        args += ["--truth", str(truth)]
+    assert main(args) == 0
+    assert out.read_bytes() == (FIXTURES / f"{name}.bin").read_bytes()
+    if with_truth:
+        assert truth.read_bytes() == (FIXTURES / f"{name}.truth").read_bytes()

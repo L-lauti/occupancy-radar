@@ -3,8 +3,9 @@
     python -m tools.sim --scenario people --seconds 60 --out captures/local/people.bin
     python -m tools.sim --scenario ghost --port COM5
 
-Con un archivo escribe de una vez las tramas de `--seconds` segundos. Con un puerto las manda en tiempo
-real, unas 10 por segundo, y contesta los comandos del nodo como el radar.
+Con un archivo escribe de una vez las tramas de `--seconds` segundos y, con `--truth`, cuántas personas
+hay de verdad en cada una. Con un puerto las manda en tiempo real, unas 10 por segundo, y contesta los
+comandos del nodo como el radar.
 """
 
 from __future__ import annotations
@@ -19,23 +20,56 @@ from pathlib import Path
 from typing import Any
 
 from tools.serial_port import DEFAULT_BAUD, open_serial
-from tools.sim.frames import Command, parse_stream
+from tools.sim.frames import Command, encode_report, parse_stream
 from tools.sim.radar import RadarState
-from tools.sim.scenarios import FRAME_PERIOD_S, SCENARIOS, damage, frames_for, report_stream
+from tools.sim.scenarios import (
+    FRAME_PERIOD_S,
+    SCENARIOS,
+    Dropout,
+    damage_frame,
+    frames_for,
+    people_in,
+)
 
 log = logging.getLogger("sim")
 
 
-def generate(scenario: str, seed: int | None, corrupt: float) -> Iterator[bytes]:
-    """Stream infinito de tramas del escenario, dañadas con probabilidad `corrupt`."""
+def generate_with_truth(
+    scenario: str, seed: int | None, corrupt: float, dropout: float = 0.0
+) -> Iterator[tuple[bytes, int]]:
+    """Stream infinito de (trama, personas de verdad). La trama puede venir dañada o sin alguna persona que
+    el radar dejó de ver; las personas se cuentan antes, sin los reflejos."""
+    if not 0.0 <= corrupt <= 1.0:
+        raise ValueError("corrupt tiene que estar entre 0 y 1")
     rng = random.Random(seed)
-    return damage(report_stream(SCENARIOS[scenario], rng), rng, corrupt)
+    hide = Dropout(rng, dropout) if dropout > 0 else None
+    for targets in SCENARIOS[scenario](rng):
+        people = people_in(targets)
+        if hide is not None:
+            targets = hide(targets)
+        yield damage_frame(encode_report(targets), rng, corrupt), people
 
 
-def write_file(path: Path, chunks: Iterator[bytes], frames: int) -> int:
+def generate(scenario: str, seed: int | None, corrupt: float, dropout: float = 0.0) -> Iterator[bytes]:
+    """Stream infinito de tramas del escenario, dañadas con probabilidad `corrupt`."""
+    return (frame for frame, _ in generate_with_truth(scenario, seed, corrupt, dropout))
+
+
+def write_file(
+    path: Path, chunks: Iterator[tuple[bytes, int]], frames: int, truth: Path | None = None
+) -> int:
+    """Escribe las tramas y, si se pide, el archivo de verdad: una línea por trama con el byte donde
+    termina y cuántas personas hay."""
+    data = bytearray()
+    lines = []
+    for frame, people in itertools.islice(chunks, frames):
+        data += frame
+        lines.append(f"{len(data)} {people}\n")
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = b"".join(itertools.islice(chunks, frames))
-    path.write_bytes(data)
+    path.write_bytes(bytes(data))
+    if truth is not None:
+        truth.parent.mkdir(parents=True, exist_ok=True)
+        truth.write_text("".join(lines), encoding="ascii", newline="\n")
     return len(data)
 
 
@@ -93,21 +127,34 @@ def build_parser() -> argparse.ArgumentParser:
         default=0.0,
         help="fracción de tramas dañadas, de 0 a 1 (por ejemplo 0.05)",
     )
+    parser.add_argument(
+        "--dropout",
+        type=fraction,
+        default=0.0,
+        help="probabilidad por trama de que el radar deje de ver a una persona un rato, de 0 a 1",
+    )
+    parser.add_argument(
+        "--truth", type=Path, help="con --out: archivo con cuántas personas hay de verdad en cada trama"
+    )
     parser.add_argument("-v", "--verbose", action="store_true")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.truth is not None and args.out is None:
+        parser.error("--truth va con --out")
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(message)s")
-    chunks = generate(args.scenario, args.seed, args.corrupt)
 
     if args.out is not None:
         frames = frames_for(args.seconds if args.seconds is not None else 60.0)
-        size = write_file(args.out, chunks, frames)
+        chunks = generate_with_truth(args.scenario, args.seed, args.corrupt, args.dropout)
+        size = write_file(args.out, chunks, frames, args.truth)
         log.info("%d tramas (%d bytes) del escenario %s en %s", frames, size, args.scenario, args.out)
         return 0
 
+    chunks = generate(args.scenario, args.seed, args.corrupt, args.dropout)
     frames = frames_for(args.seconds) if args.seconds is not None else None
     with open_serial(args.port, args.baud) as port:
         log.info("Simulando %s en %s a %d baudios (Ctrl+C para cortar)", args.scenario, args.port, args.baud)

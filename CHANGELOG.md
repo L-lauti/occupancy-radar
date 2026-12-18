@@ -36,8 +36,14 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 - `tools/firmware`: crea la clave de firma fuera del repositorio, firma y verifica la imagen del build y graba la primera app firmada en una placa nueva.
 - Perfil `sdkconfig.esp32-pruebas` para probar Wi-Fi, MQTT y OTA con un ESP32-WROOM-32 sin radar, y opción `--chip` en `tools/provision`.
 - Botón para borrar el historial de comandos de un dispositivo, con confirmación. Quedan los comandos que siguen en curso, para no perder, por ejemplo, el resultado de una OTA, y se registra una alerta con el usuario.
+- Componente `occupancy`: decide cuántas personas hay siguiendo a cada objetivo entre tramas, con filtrado de objetivos imposibles, tiempo de confirmación (1 s) y de espera (2,5 s), relevo cuando el radar vuelve a encontrar a alguien en otro lado y un conteo que tiene que sostenerse 300 ms. Opcionales: zonas excluidas, áreas con histéresis (`zone_changed`) y una línea de paso que cuenta entradas y salidas (`line_crossed`), configurables en el menuconfig.
+- Tests en la PC de la lógica de ocupación con cuatro escenarios grabados del simulador que traen cuántas personas hay de verdad en cada trama: sin parpadeos y con el conteo a tiempo en más del 99 % de las tramas.
+- `tools/sim`: `--dropout` hace que el radar pierda de vista a alguien unas tramas, y `--truth` graba junto a las tramas cuántas personas hay de verdad.
+- La telemetría dice qué objetivos cuenta la lógica de ocupación (`counted`), y la página dibuja con un círculo hueco lo que el radar ve pero no cuenta. La página también muestra los eventos de zona y de línea de paso.
 
 ### Cambiado
+
+- El conteo del nodo (`count` en la telemetría y `count_changed`) sale de la lógica de ocupación en lugar de contar los objetivos de cada trama. La tarea del radar encola todos los reportes para no perder ninguno entre dos pasadas del publisher.
 
 - El dispositivo virtual dice "cierre inválido" en lugar de "checksum inválido": las tramas del LD2450 no tienen checksum.
 - Las notas del protocolo del LD2450 quedan contrastadas con el PDF oficial V1.03: 10 tramas por segundo, comandos válidos solo en modo configuración y cambios que toman efecto al reiniciar el radar.

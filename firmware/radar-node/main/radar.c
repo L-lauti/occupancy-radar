@@ -1,9 +1,10 @@
 /*
  * Tarea del radar: lee la UART1, separa las tramas con el parser de
- * components/ld2450 y publica el último reporte en un buzón de un elemento.
- * Solo esta tarea toca la UART y el parser; los demás leen el buzón y los
- * contadores, y le piden cosas al radar (reiniciarlo, apagar el Bluetooth)
- * por una cola.
+ * components/ld2450, publica el último reporte en un buzón de un elemento y
+ * encola todos para la lógica de ocupación, que necesita ver cada trama.
+ * Solo esta tarea toca la UART y el parser; los demás leen el buzón, la cola
+ * y los contadores, y le piden cosas al radar (reiniciarlo, apagar el
+ * Bluetooth) por otra cola.
  */
 #include "radar.h"
 
@@ -33,6 +34,8 @@
 #define SILENCE_US (2 * 1000 * 1000)
 #define TASK_STACK 4096
 #define TASK_PRIORITY 5
+/* El publisher saca los reportes cada 100 ms; 16 son un segundo y medio de margen si se atrasa. */
+#define REPORT_QUEUE_LEN 16
 
 static const char *TAG = "radar";
 
@@ -43,6 +46,7 @@ typedef enum {
 } radar_request_t;
 
 static QueueHandle_t s_latest;
+static QueueHandle_t s_reports;
 static ld2450_parser_t s_parser;
 static portMUX_TYPE s_stats_lock = portMUX_INITIALIZER_UNLOCKED;
 static radar_stats_t s_stats;
@@ -70,6 +74,15 @@ static void handle_report(const ld2450_report_t *report)
 {
     const radar_sample_t sample = {.report = *report, .timestamp_us = esp_timer_get_time()};
     xQueueOverwrite(s_latest, &sample);
+    if (xQueueSend(s_reports, &sample, 0) != pdTRUE) {
+        /* Llena: se pierde la más vieja. La lógica de ocupación tolera tramas perdidas, no tramas viejas. */
+        radar_sample_t oldest;
+        xQueueReceive(s_reports, &oldest, 0);
+        xQueueSend(s_reports, &sample, 0);
+        taskENTER_CRITICAL(&s_stats_lock);
+        s_stats.overruns++;
+        taskEXIT_CRITICAL(&s_stats_lock);
+    }
 
     if (report->count != s_last_count) {
         ESP_LOGI(TAG, "count=%u prev=%d", report->count, s_last_count == UINT8_MAX ? -1 : s_last_count);
@@ -222,10 +235,11 @@ static void radar_task(void *arg)
 esp_err_t radar_start(void)
 {
     s_latest = xQueueCreate(1, sizeof(radar_sample_t));
+    s_reports = xQueueCreate(REPORT_QUEUE_LEN, sizeof(radar_sample_t));
     s_requests = xQueueCreate(1, sizeof(radar_request_t));
     s_req_lock = xSemaphoreCreateMutex();
     s_req_done = xSemaphoreCreateBinary();
-    if (s_latest == NULL || s_requests == NULL || s_req_lock == NULL || s_req_done == NULL) {
+    if (s_latest == NULL || s_reports == NULL || s_requests == NULL || s_req_lock == NULL || s_req_done == NULL) {
         return ESP_ERR_NO_MEM;
     }
     ld2450_parser_init(&s_parser);
@@ -254,6 +268,11 @@ esp_err_t radar_start(void)
 bool radar_latest(radar_sample_t *out)
 {
     return s_latest != NULL && out != NULL && xQueuePeek(s_latest, out, 0) == pdTRUE;
+}
+
+bool radar_next(radar_sample_t *out, TickType_t timeout)
+{
+    return s_reports != NULL && out != NULL && xQueueReceive(s_reports, out, timeout) == pdTRUE;
 }
 
 void radar_get_stats(radar_stats_t *out)

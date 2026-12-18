@@ -114,10 +114,11 @@ static void test_status_offline(void)
 
 static void test_telemetry(void)
 {
-    const mqtt_msg_target_t targets[] = {{-120, 1500, -16, 360}, {300, 2600, 0, 320}};
-    cJSON *obj = parse(mqtt_msg_telemetry(1767225600.12345, targets, 2));
+    /* El conteo es el de la lógica de ocupación: el segundo objetivo es un reflejo y no cuenta. */
+    const mqtt_msg_target_t targets[] = {{-120, 1500, -16, 360, true}, {300, 2600, 0, 320, false}};
+    cJSON *obj = parse(mqtt_msg_telemetry(1767225600.12345, 1, targets, 2));
     TEST_ASSERT_EQUAL_DOUBLE(1767225600.123, num(obj, "ts"));
-    TEST_ASSERT_EQUAL_DOUBLE(2, num(obj, "count"));
+    TEST_ASSERT_EQUAL_DOUBLE(1, num(obj, "count"));
     const cJSON *list = cJSON_GetObjectItemCaseSensitive(obj, "targets");
     TEST_ASSERT_EQUAL_INT(2, cJSON_GetArraySize(list));
     const cJSON *t = cJSON_GetArrayItem(list, 0);
@@ -125,17 +126,20 @@ static void test_telemetry(void)
     TEST_ASSERT_EQUAL_DOUBLE(1500, num(t, "y"));
     TEST_ASSERT_EQUAL_DOUBLE(-16, num(t, "speed"));
     TEST_ASSERT_EQUAL_DOUBLE(360, num(t, "res"));
+    TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(t, "counted")));
+    TEST_ASSERT_TRUE(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(list, 1), "counted")));
     cJSON_Delete(obj);
 }
 
 static void test_telemetry_empty_and_without_clock(void)
 {
-    cJSON *obj = parse(mqtt_msg_telemetry(0, NULL, 0));
+    /* Sin objetivos a la vista el conteo puede seguir en 2: son personas que el radar dejó de ver hace poco. */
+    cJSON *obj = parse(mqtt_msg_telemetry(0, 2, NULL, 0));
     TEST_ASSERT_FALSE(has(obj, "ts"));
-    TEST_ASSERT_EQUAL_DOUBLE(0, num(obj, "count"));
+    TEST_ASSERT_EQUAL_DOUBLE(2, num(obj, "count"));
     TEST_ASSERT_EQUAL_INT(0, cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(obj, "targets")));
     cJSON_Delete(obj);
-    TEST_ASSERT_NULL(mqtt_msg_telemetry(1.0, NULL, 1));
+    TEST_ASSERT_NULL(mqtt_msg_telemetry(1.0, 0, NULL, 1));
 }
 
 static void test_count_changed(void)
@@ -153,6 +157,32 @@ static void test_count_changed(void)
     TEST_ASSERT_NOT_NULL(strstr(json, "\"seq\":4294967295"));
     TEST_ASSERT_NULL(strstr(json, "\"ts\""));
     mqtt_msg_free(json);
+}
+
+static void test_zone_changed(void)
+{
+    cJSON *obj = parse(mqtt_msg_zone_changed(1767225600.5, 7, "escritorio", 1, 0));
+    TEST_ASSERT_EQUAL_STRING("zone_changed", str(obj, "type"));
+    TEST_ASSERT_EQUAL_DOUBLE(7, num(obj, "seq"));
+    TEST_ASSERT_EQUAL_STRING("escritorio", str(obj, "zone"));
+    TEST_ASSERT_EQUAL_DOUBLE(1, num(obj, "count"));
+    TEST_ASSERT_EQUAL_DOUBLE(0, num(obj, "prev"));
+    cJSON_Delete(obj);
+    TEST_ASSERT_NULL(mqtt_msg_zone_changed(1.0, 1, NULL, 1, 0));
+    TEST_ASSERT_NULL(mqtt_msg_zone_changed(1.0, 1, "", 1, 0));
+}
+
+static void test_line_crossed(void)
+{
+    cJSON *obj = parse(mqtt_msg_line_crossed(1767225600.5, 8, true));
+    TEST_ASSERT_EQUAL_STRING("line_crossed", str(obj, "type"));
+    TEST_ASSERT_EQUAL_DOUBLE(8, num(obj, "seq"));
+    TEST_ASSERT_EQUAL_STRING("in", str(obj, "dir"));
+    cJSON_Delete(obj);
+    obj = parse(mqtt_msg_line_crossed(0, 9, false));
+    TEST_ASSERT_EQUAL_STRING("out", str(obj, "dir"));
+    TEST_ASSERT_FALSE(has(obj, "ts"));
+    cJSON_Delete(obj);
 }
 
 static void test_diag(void)
@@ -373,6 +403,8 @@ int main(void)
     RUN_TEST(test_telemetry);
     RUN_TEST(test_telemetry_empty_and_without_clock);
     RUN_TEST(test_count_changed);
+    RUN_TEST(test_zone_changed);
+    RUN_TEST(test_line_crossed);
     RUN_TEST(test_diag);
     RUN_TEST(test_diag_unknown_values_are_null);
     RUN_TEST(test_log_escapes_text);

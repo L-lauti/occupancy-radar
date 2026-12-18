@@ -352,6 +352,9 @@ label small { font-weight: 400; }
 .chart .tick { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
 .chart .dot { fill: var(--series-1); stroke: var(--surface-solid); stroke-width: 2; }
 .chart .dot-label { fill: var(--ink); font-size: 11px; font-weight: 600; }
+/* Lo que el radar ve pero la lógica de ocupación no cuenta: hueco y punteado, se distingue sin color. */
+.chart .dot.ghost { fill: var(--surface-solid); stroke: var(--ink-2); stroke-width: 2; stroke-dasharray: 3 2; }
+.radar-note { font-size: 0.82rem; margin: 6px 0 0; }
 .chart .sensor { fill: var(--ink-2); }
 .chart .line { stroke: var(--series-1); stroke-width: 2; fill: none; stroke-linejoin: round; stroke-linecap: round; }
 .chart .area { fill: var(--series-1-wash); stroke: none; }

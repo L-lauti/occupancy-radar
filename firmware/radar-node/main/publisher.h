@@ -1,8 +1,9 @@
 #pragma once
 
 /*
- * Tarea publisher: manda la telemetría (2 por segundo), los eventos de cambio
- * de conteo, el diagnóstico (cada 30 s) y el log remoto.
+ * Tarea publisher: pasa cada reporte del radar por la lógica de ocupación
+ * (components/occupancy) y manda sus eventos, la telemetría (2 por segundo),
+ * el diagnóstico (cada 30 s) y el log remoto.
  */
 
 #include <stdint.h>

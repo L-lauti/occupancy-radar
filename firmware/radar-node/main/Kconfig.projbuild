@@ -68,6 +68,38 @@ menu "radar-node"
 
     endmenu
 
+    menu "Ocupacion"
+
+        config RADAR_NODE_OCC_CONFIRM_MS
+            int "Tiempo para contar a alguien nuevo (ms)"
+            range 0 10000
+            default 1000
+            help
+                Un objetivo nuevo tiene que verse este tiempo para contarse como persona. Filtra los
+                fantasmas de una o dos tramas; mas alto demora mas el conteo cuando alguien entra.
+
+        config RADAR_NODE_OCC_HOLD_MS
+            int "Tiempo que sigue contada una persona que no se ve (ms)"
+            range 0 60000
+            default 2500
+            help
+                El radar pierde de vista unas tramas a una persona quieta o tapada por otra. Mientras
+                no pase este tiempo, sigue contada. Mas alto demora mas el conteo cuando alguien sale.
+
+        config RADAR_NODE_OCC_ZONES
+            string "Zonas y linea de paso"
+            default ""
+            help
+                Coordenadas en mm desde el radar (x a los costados, y hacia adelante), separadas por
+                punto y coma. Hasta 4 zonas y una linea:
+                  exclude=x1,y1,x2,y2         ignora lo que se detecta adentro (un reflejo)
+                  area:nombre=x1,y1,x2,y2     cuenta cuantas personas hay adentro
+                  line=x1,y1,x2,y2            cuenta entradas y salidas
+                Ejemplo: exclude=1300,4000,1700,4400;area:escritorio=-1000,500,1000,2500
+                Si el texto tiene un error, el nodo lo avisa en el log y cuenta sin zonas.
+
+    endmenu
+
     menu "Radar LD2450"
 
         config RADAR_NODE_LD2450_RX_GPIO

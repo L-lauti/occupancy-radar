@@ -13,7 +13,7 @@ Por el puerto serie, además, contesta los comandos como el radar: habilitar y t
 | `still` | 3 personas sentadas que casi no se mueven. |
 | `ghost` | Personas caminando y además un reflejo fijo en (1500, 4200) mm que aparece y desaparece. |
 
-`--corrupt 0.05` daña el 5 % de las tramas: basura antes de la trama, un bit cambiado o la trama cortada.
+`--corrupt 0.05` daña el 5 % de las tramas: basura antes de la trama, un bit cambiado o la trama cortada. `--dropout 0.03` hace que, en el 3 % de las tramas, el radar deje de ver a una de las personas entre 1 y 15 tramas, como pasa con alguien quieto o tapado por otro.
 
 ## Uso
 
@@ -22,6 +22,10 @@ Desde la raíz del repositorio, con `requirements-dev.txt` instalado:
 ```sh
 # 60 s a un archivo, siempre iguales gracias a la semilla
 python -m tools.sim --scenario ghost --seconds 60 --seed 42 --corrupt 0.05 --out ghost.bin
+
+# Con cuántas personas hay de verdad en cada trama, para los tests de components/occupancy
+python -m tools.sim --scenario people --seconds 600 --seed 3 --dropout 0.03 --corrupt 0.02 \
+    --out people.bin --truth people.truth
 
 # Sin fin, a un adaptador USB-UART conectado al ESP32-C3
 python -m tools.sim --port COM5 --scenario people -v
@@ -35,6 +39,8 @@ python -m tools.sim --port COM5 --scenario people -v
 | `--baud` | Baudios del puerto (por defecto 256000, como el radar). |
 | `--seed` | Semilla del azar: la misma semilla da exactamente los mismos bytes. |
 | `--corrupt` | Fracción de tramas dañadas, de 0 a 1. |
+| `--dropout` | Probabilidad por trama, de 0 a 1, de que el radar deje de ver a una persona un rato. |
+| `--truth ARCHIVO` | Solo con `--out`: una línea por trama con el byte donde termina y cuántas personas hay de verdad, sin los reflejos (formato en `tests/fixtures/occupancy/README.md`). |
 | `-v` | Escribe en el log cada comando recibido y su respuesta. |
 
 ## Con la Raspberry Pi como radar

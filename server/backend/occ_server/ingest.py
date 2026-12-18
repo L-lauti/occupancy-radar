@@ -230,13 +230,22 @@ async def _status(r: store.Redis, device_id: str, msg: dict[str, Any], now: floa
     return f"status:{state}"
 
 
+def _target(t: dict[str, Any]) -> dict[str, Any]:
+    target: dict[str, Any] = {k: _number(t.get(k)) for k in ("x", "y", "speed", "res")}
+    # Si la lógica de ocupación cuenta al objetivo como persona. El firmware anterior a la fase 3 no
+    # lo manda: None es "no se sabe", y la página lo dibuja como contado.
+    counted = t.get("counted")
+    target["counted"] = counted if isinstance(counted, bool) else None
+    return target
+
+
 async def _telemetry(r: store.Redis, device_id: str, msg: dict[str, Any], now: float) -> str:
     raw_targets = msg.get("targets")
     targets = []
     if isinstance(raw_targets, list):
         for t in raw_targets[:3]:
             if isinstance(t, dict):
-                targets.append({k: _number(t.get(k)) for k in ("x", "y", "speed", "res")})
+                targets.append(_target(t))
     count = _int(msg.get("count"))
     data = {
         "ts": _number(msg.get("ts")),

@@ -341,7 +341,8 @@ class VirtualDevice:
 
     async def telemetry_loop(self) -> None:
         while True:
-            targets = self.crowd.step(TELEMETRY_PERIOD)
+            # La gente simulada no tiene reflejos ni fantasmas: todos los que se ven son personas contadas.
+            targets = [{**t, "counted": True} for t in self.crowd.step(TELEMETRY_PERIOD)]
             count = len(targets)
             now = time.time()
             await self.send("telemetry", {"ts": now, "count": count, "targets": targets})
