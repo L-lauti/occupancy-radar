@@ -101,7 +101,7 @@ class State:
         self.seq: int = data.get("seq", 0)
         self.fw: str = data.get("fw", initial_fw)
         self.boot_count: int = data.get("boot_count", 0)
-        self.reset_reason: str = data.get("reset_reason", "poweron")
+        self.reset_reason: str = data.get("reset_reason", "power_on")
         self.pending: dict[str, Any] | None = data.get("pending")
         self.done: list[str] = data.get("done", [])
 
@@ -429,7 +429,7 @@ class VirtualDevice:
             return reason
 
     async def run(self) -> None:
-        self.boot("poweron")
+        self.boot("power_on")
         backoff = 1.0
         while True:
             try:

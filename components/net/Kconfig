@@ -1,0 +1,28 @@
+menu "Red (Wi-Fi)"
+
+    config NET_WIFI_MAX_TX_POWER
+        int "Potencia máxima de transmisión (en cuartos de dBm)"
+        range 8 84
+        default 34
+        help
+            Se pasa a esp_wifi_set_max_tx_power(): 34 son 8,5 dBm y 84 son 21 dBm.
+            En el ESP32-C3 Super Mini se reporta seguido que no se conecta al Wi-Fi con la
+            potencia de fábrica y que anda bien con 8,5 dBm; por eso es el valor por defecto.
+            Falta confirmarlo con nuestra placa. Si el router está lejos, probar con más.
+
+    config NET_BACKOFF_BASE_MS
+        int "Primera espera antes de reintentar la conexión (ms)"
+        range 100 60000
+        default 1000
+        help
+            Vale para el Wi-Fi y para el broker MQTT (mqtt_link usa el mismo backoff).
+
+    config NET_BACKOFF_MAX_MS
+        int "Espera máxima entre reintentos (ms)"
+        range 1000 600000
+        default 60000
+        help
+            La espera se duplica en cada intento fallido hasta este tope, con una parte al azar
+            para que varios nodos no reintenten todos a la vez cuando vuelve el router.
+
+endmenu

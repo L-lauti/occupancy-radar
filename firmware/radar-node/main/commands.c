@@ -1,0 +1,166 @@
+#include "commands.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "esp_check.h"
+#include "esp_log.h"
+#include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "nvs.h"
+
+#include "led.h"
+#include "mqtt_link.h"
+#include "mqtt_msg.h"
+#include "radar.h"
+
+#define QUEUE_LEN 4
+#define TASK_STACK 6144
+#define TASK_PRIORITY 3
+#define IDENTIFY_MS 5000
+#define RADAR_TIMEOUT pdMS_TO_TICKS(3000)
+/* Tiempo para que salgan el ack y el status offline antes de reiniciar. */
+#define OFFLINE_TIMEOUT pdMS_TO_TICKS(3000)
+#define NVS_NAMESPACE "node"
+#define NVS_PENDING_KEY "pend_cmd"
+
+static const char *TAG = "commands";
+
+static const char *const NAMES_WITH_LED[] = {"reboot", "identify", "radar_reset"};
+static const char *const NAMES_WITHOUT_LED[] = {"reboot", "radar_reset"};
+
+static QueueHandle_t s_queue;
+
+static void ack(const char *id, const char *status, const char *detail)
+{
+    char *json = mqtt_msg_cmd_ack(id, status, -1, detail);
+    if (json == NULL) {
+        ESP_LOGW(TAG, "ack_failed id=%s", id);
+        return;
+    }
+    mqtt_link_publish("cmd/ack", json, 1, false);
+    mqtt_msg_free(json);
+}
+
+static bool save_pending(const char *id)
+{
+    nvs_handle_t nvs;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) {
+        return false;
+    }
+    const bool ok = nvs_set_str(nvs, NVS_PENDING_KEY, id) == ESP_OK && nvs_commit(nvs) == ESP_OK;
+    nvs_close(nvs);
+    return ok;
+}
+
+static void do_reboot(const mqtt_msg_cmd_t *cmd)
+{
+    ack(cmd->id, "accepted", "reiniciando");
+    if (!save_pending(cmd->id)) {
+        /* Sin el id guardado, después del arranque no se puede confirmar con done: el comando queda en accepted. */
+        ESP_LOGW(TAG, "pending_save_failed id=%s", cmd->id);
+    }
+    ESP_LOGI(TAG, "reboot_requested id=%s", cmd->id);
+    mqtt_link_go_offline("reboot", OFFLINE_TIMEOUT);
+    esp_restart();
+}
+
+static void execute(const mqtt_msg_cmd_t *cmd)
+{
+    ESP_LOGI(TAG, "cmd id=%s cmd=%s", cmd->id, cmd->cmd);
+    if (strcmp(cmd->cmd, "reboot") == 0) {
+        do_reboot(cmd);
+    } else if (strcmp(cmd->cmd, "identify") == 0) {
+        if (led_identify(IDENTIFY_MS)) {
+            ack(cmd->id, "done", "LED parpadeando 5 s");
+        } else {
+            ack(cmd->id, "failed", "este nodo no tiene LED configurado");
+        }
+    } else if (strcmp(cmd->cmd, "radar_reset") == 0) {
+        ack(cmd->id, "in_progress", "reiniciando el radar");
+        if (radar_restart(RADAR_TIMEOUT)) {
+            ack(cmd->id, "done", "radar reiniciado");
+        } else {
+            ack(cmd->id, "failed", "el radar no respondió");
+        }
+    } else {
+        char detail[64];
+        snprintf(detail, sizeof(detail), "comando desconocido: %s", cmd->cmd);
+        ack(cmd->id, "failed", detail);
+    }
+}
+
+static void commands_task(void *arg)
+{
+    (void)arg;
+    mqtt_msg_cmd_t cmd;
+    for (;;) {
+        if (xQueueReceive(s_queue, &cmd, portMAX_DELAY) == pdTRUE) {
+            execute(&cmd);
+        }
+    }
+}
+
+esp_err_t commands_start(void)
+{
+    s_queue = xQueueCreate(QUEUE_LEN, sizeof(mqtt_msg_cmd_t));
+    if (s_queue == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    if (xTaskCreate(commands_task, "commands", TASK_STACK, NULL, TASK_PRIORITY, NULL) != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
+void commands_on_message(const char *data, size_t len)
+{
+    mqtt_msg_cmd_t cmd;
+    switch (mqtt_msg_parse_cmd(data, len, &cmd)) {
+    case MQTT_MSG_CMD_OK:
+        break;
+    case MQTT_MSG_CMD_BAD_VERSION:
+        ack(cmd.id, "failed", "versión de contrato no soportada");
+        return;
+    case MQTT_MSG_CMD_NO_CMD:
+        ack(cmd.id, "failed", "falta el comando");
+        return;
+    case MQTT_MSG_CMD_NO_ID:
+    case MQTT_MSG_CMD_BAD_JSON:
+    default:
+        /* Sin id no hay a quién contestar. */
+        ESP_LOGW(TAG, "cmd_invalid len=%u", (unsigned)len);
+        return;
+    }
+    if (s_queue == NULL || xQueueSend(s_queue, &cmd, 0) != pdTRUE) {
+        ack(cmd.id, "failed", "el nodo está ocupado con otros comandos");
+    }
+}
+
+void commands_on_connect(void)
+{
+    nvs_handle_t nvs;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) {
+        return;
+    }
+    char id[MQTT_MSG_CMD_ID_MAX];
+    size_t len = sizeof(id);
+    if (nvs_get_str(nvs, NVS_PENDING_KEY, id, &len) == ESP_OK) {
+        ack(id, "done", "reinició");
+        nvs_erase_key(nvs, NVS_PENDING_KEY);
+        nvs_commit(nvs);
+    }
+    nvs_close(nvs);
+}
+
+size_t commands_supported(const char *const **names)
+{
+    if (led_available()) {
+        *names = NAMES_WITH_LED;
+        return sizeof(NAMES_WITH_LED) / sizeof(NAMES_WITH_LED[0]);
+    }
+    *names = NAMES_WITHOUT_LED;
+    return sizeof(NAMES_WITHOUT_LED) / sizeof(NAMES_WITHOUT_LED[0]);
+}

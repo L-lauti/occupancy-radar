@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
 #include "ld2450.h"
 
 typedef struct {
@@ -34,3 +35,15 @@ bool radar_latest(radar_sample_t *out);
 
 /** Copia los contadores. */
 void radar_get_stats(radar_stats_t *out);
+
+/**
+ * Reinicia el radar sin reiniciar el ESP32. Bloquea hasta que el radar
+ * confirma o hasta @p timeout. Devuelve false si no respondió.
+ */
+bool radar_restart(TickType_t timeout);
+
+/**
+ * Prende o apaga el Bluetooth del radar y lo reinicia para que tome el
+ * cambio. Bloquea como radar_restart().
+ */
+bool radar_set_bluetooth(bool on, TickType_t timeout);

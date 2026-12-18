@@ -23,7 +23,7 @@ Las ACL del broker (`server/mosquitto/acl`) dejan que cada dispositivo publique 
 
 - Todos los topics van bajo `occ/v1/{id}/`. El `v1` del topic y el campo `v` del payload cambian juntos si el contrato se rompe.
 - Los payloads son JSON en UTF-8 y llevan `"v": 1`. El servidor descarta los mensajes con otro `v`, los que no son JSON y los de dispositivos que no están dados de alta. Si llegan mensajes de un ID desconocido, genera una alerta como máximo cada 10 minutos.
-- `ts` es la hora del dispositivo en segundos Unix, con decimales. El servidor le agrega `rx`, la hora en que recibió el mensaje. La página ordena y grafica por `rx`, así que un reloj atrasado en el dispositivo no desordena el historial.
+- `ts` es la hora del dispositivo en segundos Unix, con decimales. El nodo la pone en hora por SNTP al conectarse; hasta entonces no manda el campo, en lugar de mandar una hora de 1970. El servidor le agrega `rx`, la hora en que recibió el mensaje. La página ordena y grafica por `rx`, así que un reloj atrasado o un mensaje sin `ts` no desordena el historial.
 - El servidor ignora los campos que no conoce y recorta los textos largos (por ejemplo, 512 caracteres en `log.msg`).
 
 ## Topics
@@ -110,7 +110,7 @@ Los umbrales tienen histéresis para que un valor que oscila en el borde no gene
 {"v": 1, "ts": 1765990010.2, "level": "warning", "tag": "radar", "msg": "trama con cierre inválido, descartada"}
 ```
 
-`level` es `debug`, `info`, `warning` o `error`. El servidor guarda los últimos 1000 de cada dispositivo.
+`level` es `debug`, `info`, `warning` o `error`. El servidor guarda los últimos 1000 de cada dispositivo. El nodo guarda hasta 8 mensajes en memoria mientras no tiene conexión y manda como mucho 10 seguidos y después uno cada 6 s. Los que no entran en la memoria se cuentan, y antes del siguiente mensaje se avisa con un `warning` («se descartaron N mensajes de log»). Todos se ven igual por el USB.
 
 ### `cmd`
 

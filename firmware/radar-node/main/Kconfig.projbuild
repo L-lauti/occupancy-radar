@@ -8,6 +8,45 @@ menu "radar-node"
             El nodo escribe en la consola el uptime, el uso de heap y los contadores del radar una vez
             por periodo.
 
+    config RADAR_NODE_TELEMETRY_PERIOD_MS
+        int "Periodo de la telemetría (ms)"
+        range 100 10000
+        default 500
+        help
+            Cada cuánto se publica la posición de los objetivos en `telemetry` (QoS 0). El contrato
+            pide 2 por segundo; más seguido carga el Wi-Fi y el broker sin mejorar la página.
+
+    config RADAR_NODE_DIAG_PERIOD_S
+        int "Periodo del diagnóstico (segundos)"
+        range 5 3600
+        default 30
+        help
+            Cada cuánto se publica `diag` (heap mínimo, RSSI, temperatura...). También se manda uno
+            en cada conexión al broker.
+
+    config RADAR_NODE_SNTP_SERVER
+        string "Servidor de hora (SNTP)"
+        default "pool.ntp.org"
+        help
+            Hasta que el nodo se pone en hora, los mensajes salen sin `ts` y el servidor usa la hora
+            de recepción. En una red sin salida a internet se puede apuntar a la Pi.
+
+    config RADAR_NODE_LED_GPIO
+        int "GPIO del LED (para el comando identify)"
+        range -1 21
+        default 8
+        help
+            En el ESP32-C3 Super Mini el LED azul de la placa estaría en GPIO8: falta confirmarlo con
+            la placa. -1 deja al nodo sin LED y sin el comando identify.
+
+    config RADAR_NODE_LED_ACTIVE_LOW
+        bool "El LED prende con nivel bajo"
+        default y
+        depends on RADAR_NODE_LED_GPIO >= 0
+        help
+            En el Super Mini el LED estaría conectado entre 3V3 y el pin, así que prende con 0.
+            Falta confirmarlo con la placa.
+
     menu "Radar LD2450"
 
         config RADAR_NODE_LD2450_RX_GPIO

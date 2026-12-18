@@ -2,7 +2,8 @@
  * Tarea del radar: lee la UART1, separa las tramas con el parser de
  * components/ld2450 y publica el último reporte en un buzón de un elemento.
  * Solo esta tarea toca la UART y el parser; los demás leen el buzón y los
- * contadores.
+ * contadores, y le piden cosas al radar (reiniciarlo, apagar el Bluetooth)
+ * por una cola.
  */
 #include "radar.h"
 
@@ -16,8 +17,11 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
+
+#include "remote_log.h"
 
 #define RADAR_UART UART_NUM_1
 /* El radar manda unos 300 B/s; 1 KB alcanza para varios segundos sin leer. */
@@ -32,11 +36,23 @@
 
 static const char *TAG = "radar";
 
+typedef enum {
+    REQ_RESTART,
+    REQ_BLUETOOTH_OFF,
+    REQ_BLUETOOTH_ON,
+} radar_request_t;
+
 static QueueHandle_t s_latest;
 static ld2450_parser_t s_parser;
 static portMUX_TYPE s_stats_lock = portMUX_INITIALIZER_UNLOCKED;
 static radar_stats_t s_stats;
 static uint8_t s_last_count = UINT8_MAX;
+
+/* Pedidos de otras tareas: uno a la vez (s_req_lock), el resultado vuelve por s_req_done. */
+static QueueHandle_t s_requests;
+static SemaphoreHandle_t s_req_lock;
+static SemaphoreHandle_t s_req_done;
+static volatile bool s_req_ok;
 
 static void log_report(const ld2450_report_t *report)
 {
@@ -121,13 +137,19 @@ static bool command(uint16_t cmd, const uint8_t *value, size_t value_len, ld2450
     return false;
 }
 
-static void query_firmware_version(void)
+static bool enable_config(void)
 {
     ld2450_ack_t ack;
     const uint8_t enable[] = {0x01, 0x00};
-    if (!command(LD2450_CMD_ENABLE_CONFIG, enable, sizeof(enable), &ack)) {
-        ESP_LOGW(TAG, "radar_no_answer: revisar cables (TX del radar a GPIO%d) y baudios",
-                 CONFIG_RADAR_NODE_LD2450_RX_GPIO);
+    return command(LD2450_CMD_ENABLE_CONFIG, enable, sizeof(enable), &ack);
+}
+
+static void query_firmware_version(void)
+{
+    ld2450_ack_t ack;
+    if (!enable_config()) {
+        rlog(RLOG_WARNING, TAG, "el radar no responde: revisar cables (TX del radar a GPIO%d) y baudios",
+             CONFIG_RADAR_NODE_LD2450_RX_GPIO);
         return;
     }
     char version[LD2450_FW_VERSION_BUF_SIZE];
@@ -140,6 +162,28 @@ static void query_firmware_version(void)
     }
 }
 
+/* Después de un reinicio el radar vuelve solo al modo normal: no hace falta cerrar la configuración. */
+static bool handle_request(radar_request_t req)
+{
+    ld2450_ack_t ack;
+    if (!enable_config()) {
+        return false;
+    }
+    if (req == REQ_BLUETOOTH_OFF || req == REQ_BLUETOOTH_ON) {
+        const uint8_t value[] = {req == REQ_BLUETOOTH_ON ? 0x01 : 0x00, 0x00};
+        if (!command(LD2450_CMD_BLUETOOTH, value, sizeof(value), &ack)) {
+            command(LD2450_CMD_END_CONFIG, NULL, 0, &ack);
+            return false;
+        }
+    }
+    if (!command(LD2450_CMD_RESTART, NULL, 0, &ack)) {
+        command(LD2450_CMD_END_CONFIG, NULL, 0, &ack);
+        return false;
+    }
+    ESP_LOGI(TAG, "radar_restarted request=%d", (int)req);
+    return true;
+}
+
 static void radar_task(void *arg)
 {
     (void)arg;
@@ -150,12 +194,18 @@ static void radar_task(void *arg)
     bool silent = false;
     for (;;) {
         esp_task_wdt_reset();
+        radar_request_t req;
+        if (xQueueReceive(s_requests, &req, 0) == pdTRUE) {
+            s_req_ok = handle_request(req);
+            xSemaphoreGive(s_req_done);
+        }
         const uint32_t before = s_parser.stats.reports;
         pump(0, NULL);
         const int64_t now = esp_timer_get_time();
         if (s_parser.stats.reports != before) {
             if (silent) {
-                ESP_LOGI(TAG, "radar_back silent_ms=%" PRId64, (now - last_frame_us) / 1000);
+                rlog(RLOG_INFO, TAG, "el radar volvió a mandar tramas después de %" PRId64 " ms",
+                     (now - last_frame_us) / 1000);
                 silent = false;
             }
             last_frame_us = now;
@@ -164,7 +214,7 @@ static void radar_task(void *arg)
             taskENTER_CRITICAL(&s_stats_lock);
             s_stats.silences++;
             taskEXIT_CRITICAL(&s_stats_lock);
-            ESP_LOGW(TAG, "radar_silent ms=%" PRId64, (now - last_frame_us) / 1000);
+            rlog(RLOG_WARNING, TAG, "el radar no manda tramas hace %" PRId64 " ms", (now - last_frame_us) / 1000);
         }
     }
 }
@@ -172,7 +222,10 @@ static void radar_task(void *arg)
 esp_err_t radar_start(void)
 {
     s_latest = xQueueCreate(1, sizeof(radar_sample_t));
-    if (s_latest == NULL) {
+    s_requests = xQueueCreate(1, sizeof(radar_request_t));
+    s_req_lock = xSemaphoreCreateMutex();
+    s_req_done = xSemaphoreCreateBinary();
+    if (s_latest == NULL || s_requests == NULL || s_req_lock == NULL || s_req_done == NULL) {
         return ESP_ERR_NO_MEM;
     }
     ld2450_parser_init(&s_parser);
@@ -208,4 +261,27 @@ void radar_get_stats(radar_stats_t *out)
     taskENTER_CRITICAL(&s_stats_lock);
     *out = s_stats;
     taskEXIT_CRITICAL(&s_stats_lock);
+}
+
+static bool request(radar_request_t req, TickType_t timeout)
+{
+    if (s_requests == NULL || xSemaphoreTake(s_req_lock, timeout) != pdTRUE) {
+        return false;
+    }
+    /* Si un pedido anterior venció, su resultado pudo llegar tarde: se descarta. */
+    xSemaphoreTake(s_req_done, 0);
+    const bool ok = xQueueSend(s_requests, &req, 0) == pdTRUE && xSemaphoreTake(s_req_done, timeout) == pdTRUE &&
+                    s_req_ok;
+    xSemaphoreGive(s_req_lock);
+    return ok;
+}
+
+bool radar_restart(TickType_t timeout)
+{
+    return request(REQ_RESTART, timeout);
+}
+
+bool radar_set_bluetooth(bool on, TickType_t timeout)
+{
+    return request(on ? REQ_BLUETOOTH_ON : REQ_BLUETOOTH_OFF, timeout);
 }

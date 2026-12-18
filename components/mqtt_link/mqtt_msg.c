@@ -1,0 +1,222 @@
+#include "mqtt_msg.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "cJSON.h"
+
+bool mqtt_msg_topic(char *out, size_t out_size, const char *device_id, const char *kind)
+{
+    if (out == NULL || out_size == 0) {
+        return false;
+    }
+    out[0] = '\0';
+    if (device_id == NULL || kind == NULL || device_id[0] == '\0' || strpbrk(device_id, "/+#") != NULL) {
+        return false;
+    }
+    const int n = snprintf(out, out_size, MQTT_MSG_TOPIC_ROOT "/%s/%s", device_id, kind);
+    if (n < 0 || (size_t)n >= out_size) {
+        out[0] = '\0';
+        return false;
+    }
+    return true;
+}
+
+/* Un objeto con "v" ya cargado. */
+static cJSON *new_message(void)
+{
+    cJSON *msg = cJSON_CreateObject();
+    if (msg != NULL && cJSON_AddNumberToObject(msg, "v", MQTT_MSG_VERSION) == NULL) {
+        cJSON_Delete(msg);
+        return NULL;
+    }
+    return msg;
+}
+
+/* Hora Unix con milisegundos, o nada si el reloj no está en hora. */
+static bool add_ts(cJSON *msg, double ts)
+{
+    if (!(ts > 0)) {
+        return true;
+    }
+    return cJSON_AddNumberToObject(msg, "ts", round(ts * 1000.0) / 1000.0) != NULL;
+}
+
+/* Imprime y libera el objeto. Si algo falló al armarlo (@p ok false) devuelve NULL. */
+static char *finish(cJSON *msg, bool ok)
+{
+    char *json = ok && msg != NULL ? cJSON_PrintUnformatted(msg) : NULL;
+    cJSON_Delete(msg);
+    return json;
+}
+
+char *mqtt_msg_status_online(const char *type, const char *fw, const char *hw, const char *sensor,
+                             const char *const *cmds, size_t n_cmds)
+{
+    if (type == NULL || fw == NULL || hw == NULL || sensor == NULL || (cmds == NULL && n_cmds > 0)) {
+        return NULL;
+    }
+    cJSON *msg = new_message();
+    bool ok = msg != NULL && cJSON_AddStringToObject(msg, "state", "online") != NULL &&
+              cJSON_AddStringToObject(msg, "type", type) != NULL && cJSON_AddStringToObject(msg, "fw", fw) != NULL &&
+              cJSON_AddStringToObject(msg, "hw", hw) != NULL &&
+              cJSON_AddStringToObject(msg, "sensor", sensor) != NULL;
+    cJSON *list = ok ? cJSON_AddArrayToObject(msg, "cmds") : NULL;
+    ok = ok && list != NULL;
+    for (size_t i = 0; ok && i < n_cmds; ++i) {
+        cJSON *name = cmds[i] != NULL ? cJSON_CreateString(cmds[i]) : NULL;
+        ok = name != NULL && cJSON_AddItemToArray(list, name);
+        if (!ok) {
+            cJSON_Delete(name);
+        }
+    }
+    return finish(msg, ok);
+}
+
+char *mqtt_msg_status_offline(const char *reason)
+{
+    if (reason == NULL) {
+        return NULL;
+    }
+    cJSON *msg = new_message();
+    const bool ok = msg != NULL && cJSON_AddStringToObject(msg, "state", "offline") != NULL &&
+                    cJSON_AddStringToObject(msg, "reason", reason) != NULL;
+    return finish(msg, ok);
+}
+
+char *mqtt_msg_telemetry(double ts, const mqtt_msg_target_t *targets, size_t n_targets)
+{
+    if (targets == NULL && n_targets > 0) {
+        return NULL;
+    }
+    cJSON *msg = new_message();
+    bool ok = msg != NULL && add_ts(msg, ts) && cJSON_AddNumberToObject(msg, "count", (double)n_targets) != NULL;
+    cJSON *list = ok ? cJSON_AddArrayToObject(msg, "targets") : NULL;
+    ok = ok && list != NULL;
+    for (size_t i = 0; ok && i < n_targets; ++i) {
+        cJSON *t = cJSON_CreateObject();
+        ok = t != NULL && cJSON_AddNumberToObject(t, "x", targets[i].x) != NULL &&
+             cJSON_AddNumberToObject(t, "y", targets[i].y) != NULL &&
+             cJSON_AddNumberToObject(t, "speed", targets[i].speed) != NULL &&
+             cJSON_AddNumberToObject(t, "res", targets[i].res) != NULL;
+        if (ok) {
+            ok = cJSON_AddItemToArray(list, t);
+        }
+        if (!ok) {
+            cJSON_Delete(t);
+        }
+    }
+    return finish(msg, ok);
+}
+
+char *mqtt_msg_count_changed(double ts, uint32_t seq, unsigned count, unsigned prev)
+{
+    cJSON *msg = new_message();
+    const bool ok = msg != NULL && add_ts(msg, ts) && cJSON_AddNumberToObject(msg, "seq", seq) != NULL &&
+                    cJSON_AddStringToObject(msg, "type", "count_changed") != NULL &&
+                    cJSON_AddNumberToObject(msg, "count", count) != NULL &&
+                    cJSON_AddNumberToObject(msg, "prev", prev) != NULL;
+    return finish(msg, ok);
+}
+
+char *mqtt_msg_diag(const mqtt_msg_diag_t *diag)
+{
+    if (diag == NULL || diag->fw == NULL || diag->reset_reason == NULL) {
+        return NULL;
+    }
+    cJSON *msg = new_message();
+    bool ok = msg != NULL && cJSON_AddStringToObject(msg, "fw", diag->fw) != NULL &&
+              cJSON_AddNumberToObject(msg, "uptime_s", diag->uptime_s) != NULL &&
+              cJSON_AddStringToObject(msg, "reset_reason", diag->reset_reason) != NULL;
+    /* Lo que no se pudo medir va como null: el servidor lo ignora sin confundirlo con un cero. */
+    if (ok) {
+        ok = diag->has_rssi ? cJSON_AddNumberToObject(msg, "rssi", diag->rssi) != NULL
+                            : cJSON_AddNullToObject(msg, "rssi") != NULL;
+    }
+    ok = ok && cJSON_AddNumberToObject(msg, "heap_min", diag->heap_min) != NULL;
+    if (ok) {
+        ok = diag->has_temp
+                 ? cJSON_AddNumberToObject(msg, "temp_c", round((double)diag->temp_c * 10.0) / 10.0) != NULL
+                 : cJSON_AddNullToObject(msg, "temp_c") != NULL;
+    }
+    ok = ok && cJSON_AddNumberToObject(msg, "queue_len", diag->queue_len) != NULL &&
+         cJSON_AddNumberToObject(msg, "dropped", diag->dropped) != NULL;
+    return finish(msg, ok);
+}
+
+char *mqtt_msg_log(double ts, const char *level, const char *tag, const char *text)
+{
+    if (level == NULL || tag == NULL || text == NULL) {
+        return NULL;
+    }
+    cJSON *msg = new_message();
+    const bool ok = msg != NULL && add_ts(msg, ts) && cJSON_AddStringToObject(msg, "level", level) != NULL &&
+                    cJSON_AddStringToObject(msg, "tag", tag) != NULL &&
+                    cJSON_AddStringToObject(msg, "msg", text) != NULL;
+    return finish(msg, ok);
+}
+
+char *mqtt_msg_cmd_ack(const char *id, const char *status, int progress, const char *detail)
+{
+    if (id == NULL || status == NULL) {
+        return NULL;
+    }
+    cJSON *msg = new_message();
+    bool ok = msg != NULL && cJSON_AddStringToObject(msg, "id", id) != NULL &&
+              cJSON_AddStringToObject(msg, "status", status) != NULL;
+    if (ok && progress >= 0 && progress <= 100) {
+        ok = cJSON_AddNumberToObject(msg, "progress", progress) != NULL;
+    }
+    if (ok && detail != NULL) {
+        ok = cJSON_AddStringToObject(msg, "detail", detail) != NULL;
+    }
+    return finish(msg, ok);
+}
+
+void mqtt_msg_free(char *json)
+{
+    cJSON_free(json);
+}
+
+/* Copia un string del objeto si existe y entra completo (con el NUL) en @p out. */
+static bool copy_string(const cJSON *obj, const char *key, char *out, size_t out_size)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, key);
+    if (!cJSON_IsString(item) || item->valuestring == NULL) {
+        return false;
+    }
+    const size_t len = strlen(item->valuestring);
+    if (len == 0 || len >= out_size) {
+        return false;
+    }
+    memcpy(out, item->valuestring, len + 1);
+    return true;
+}
+
+mqtt_msg_cmd_result_t mqtt_msg_parse_cmd(const char *data, size_t len, mqtt_msg_cmd_t *out)
+{
+    if (out == NULL) {
+        return MQTT_MSG_CMD_BAD_JSON;
+    }
+    memset(out, 0, sizeof(*out));
+    if (data == NULL || len == 0) {
+        return MQTT_MSG_CMD_BAD_JSON;
+    }
+    cJSON *msg = cJSON_ParseWithLength(data, len);
+    mqtt_msg_cmd_result_t result = MQTT_MSG_CMD_OK;
+    if (!cJSON_IsObject(msg)) {
+        result = MQTT_MSG_CMD_BAD_JSON;
+    } else if (!copy_string(msg, "id", out->id, sizeof(out->id))) {
+        result = MQTT_MSG_CMD_NO_ID;
+    } else {
+        const cJSON *v = cJSON_GetObjectItemCaseSensitive(msg, "v");
+        if (!cJSON_IsNumber(v) || v->valuedouble != MQTT_MSG_VERSION) {
+            result = MQTT_MSG_CMD_BAD_VERSION;
+        } else if (!copy_string(msg, "cmd", out->cmd, sizeof(out->cmd))) {
+            result = MQTT_MSG_CMD_NO_CMD;
+        }
+    }
+    cJSON_Delete(msg);
+    return result;
+}

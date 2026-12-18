@@ -12,13 +12,13 @@ LD2450 --UART1 256000 8N1--> nodo radar ESP32-C3 --MQTT sobre mTLS (8883)--> Ras
                              dispositivo virtual (Python, en la PC) --MQTT/mTLS---+
 ```
 
-Hasta que el nodo real tenga conectividad (fase 2), el servidor se desarrolla y se prueba con el [dispositivo virtual](../tools/virtual_device/README.md), que usa las mismas credenciales y el mismo [contrato MQTT](mqtt-api.md).
+Mientras no haya un nodo real conectado, el servidor se desarrolla y se prueba con el [dispositivo virtual](../tools/virtual_device/README.md), que usa las mismas credenciales y el mismo [contrato MQTT](mqtt-api.md) que el firmware.
 
 ## Firmware del nodo radar
 
-### Hoy (fase 0)
+### Hoy (fase 2)
 
-`firmware/radar-node/main/main.c` arranca, imprime un banner de identidad y escribe un latido periódico en el log. Consola: el USB-Serial-JTAG integrado, que deja libres las dos UART.
+`firmware/radar-node/main/main.c` imprime un banner de identidad, arranca la tarea del radar y, si la partición `certs` tiene credenciales, el Wi-Fi, el reloj, MQTT, el publicador y los comandos. Después escribe un latido periódico en el log. Consola: el USB-Serial-JTAG integrado, que deja libres las dos UART.
 
 Log de arranque, con pares `clave=valor` en cada línea para que las herramientas puedan parsearlo:
 
@@ -26,7 +26,8 @@ Log de arranque, con pares `clave=valor` en cada línea para que las herramienta
 boot device_id=occ-a1b2c3 fw=v0.1.0 idf=v5.5.7 reset=power_on partition=ota_0
 chip esp32c3 rev v0.4, 1 core(s), wifi ble emb_flash, flash 4 MB
 heap free=... min_free=...
-alive uptime_s=10 heap_free=... heap_min_free=...     (cada CONFIG_RADAR_NODE_HEARTBEAT_PERIOD_S)
+alive uptime_s=10 heap_free=... heap_min_free=... radar_count=1 radar_rate_hz=10.0 ... wifi=1 mqtt=1
+                                                      (cada CONFIG_RADAR_NODE_HEARTBEAT_PERIOD_S)
 ```
 
 - `device_id`: `occ-` más los últimos 3 bytes de la MAC de la estación Wi-Fi, en hexadecimal y en minúsculas (`components/devcfg/device_id.c`). También es el client id de MQTT y el CN del certificado.
@@ -35,9 +36,20 @@ alive uptime_s=10 heap_free=... heap_min_free=...     (cada CONFIG_RADAR_NODE_HE
 
 Las claves y los valores del log quedan en inglés a propósito: los leen herramientas y no dependen del idioma de la documentación.
 
-### Tareas *(planificado)*
+### Tareas
 
-`radar_rx` (cola de eventos del driver UART) → `occupancy` → `publisher`, conectadas por colas de FreeRTOS. Watchdog de tareas habilitado; nada bloqueante en los callbacks.
+```
+UART1 --> radar --(último reporte, xQueueOverwrite)--> publisher --> mqtt_link --> broker
+            ^                                             ^
+            +---- pedidos (reiniciar, Bluetooth) ---- commands <-- cmd (callback de esp-mqtt)
+```
+
+- `radar`: única dueña de la UART1 y del parser del LD2450.
+- `publisher`: `count_changed`, telemetría, diagnóstico y log remoto. Es la única que vacía la cola del log remoto.
+- `commands`: ejecuta los comandos que el callback de MQTT validó y encoló, y contesta en `cmd/ack`.
+- El Wi-Fi y MQTT reintentan con backoff desde timers de `esp_timer`, sin tareas propias.
+
+En la fase 3, la lógica de ocupación (`occupancy`) se mete entre `radar` y `publisher`. Watchdog de tareas habilitado; nada bloqueante en los callbacks.
 
 ### Componentes
 
