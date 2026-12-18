@@ -19,6 +19,7 @@
 #endif
 #include "sdkconfig.h"
 
+#include "coredump.h"
 #include "event_queue.h"
 #include "mqtt_link.h"
 #include "mqtt_msg.h"
@@ -49,7 +50,7 @@
 #define EVENTQ_FILE_BYTES 4096
 /* Eventos publicados que esperan a la vez la confirmación del broker. */
 #define WINDOW 8
-/* Confirmaciones que esperan a la tarea: las de los eventos y también las de `diag` y `status`. */
+/* Confirmaciones que esperan a la tarea: las de los eventos, el core dump, `diag` y `status`. */
 #define ACK_QUEUE_LEN 32
 /* Si el broker no confirma nada en este tiempo, se vuelve a mandar desde el primero sin confirmar. */
 #define ACK_TIMEOUT_US (30LL * 1000 * 1000)
@@ -141,11 +142,6 @@ static bool queue_setup(void)
     const event_queue_config_t cfg = {.dir = EVENTQ_DIR, .files = EVENTQ_FILES, .file_bytes = EVENTQ_FILE_BYTES};
     if (!event_queue_open(&s_queue, &cfg)) {
         rlog(RLOG_ERROR, TAG, "no se pudo abrir la cola de eventos: se publican sin guardarlos");
-        return false;
-    }
-    s_acks = xQueueCreate(ACK_QUEUE_LEN, sizeof(int));
-    if (s_acks == NULL) {
-        event_queue_close(&s_queue);
         return false;
     }
     event_queue_stats_t st;
@@ -248,15 +244,6 @@ static void queue_event(uint32_t seq, char *json)
  */
 static void drain(int64_t now)
 {
-    int msg_id;
-    while (xQueueReceive(s_acks, &msg_id, 0) == pdTRUE) {
-        for (size_t i = 0; i < s_n_inflight; ++i) {
-            if (s_inflight[i].msg_id == msg_id) {
-                s_inflight[i].acked = true;
-                break;
-            }
-        }
-    }
     size_t done = 0;
     while (done < s_n_inflight && s_inflight[done].acked && event_queue_pop(&s_queue, s_inflight[done].seq)) {
         ++done;
@@ -290,6 +277,23 @@ static void drain(int64_t now)
             s_progress_us = now;
         }
         s_inflight[s_n_inflight++] = (inflight_t){.seq = r.seq, .msg_id = id, .acked = false};
+    }
+}
+
+/* Reparte las confirmaciones del broker entre el core dump y los eventos en vuelo. */
+static void take_acks(void)
+{
+    int msg_id;
+    while (xQueueReceive(s_acks, &msg_id, 0) == pdTRUE) {
+        if (coredump_on_ack(msg_id)) {
+            continue;
+        }
+        for (size_t i = 0; i < s_n_inflight; ++i) {
+            if (s_inflight[i].msg_id == msg_id) {
+                s_inflight[i].acked = true;
+                break;
+            }
+        }
     }
 }
 
@@ -420,6 +424,7 @@ static void publisher_task(void *arg)
         }
         const int64_t now = esp_timer_get_time();
         const bool fresh = have_sample && now - sample.timestamp_us < FRESH_US;
+        take_acks();
         if (s_queue_ok) {
             drain(now);
             if (now - last_save >= SAVE_PERIOD_US) {
@@ -442,6 +447,7 @@ static void publisher_task(void *arg)
                 last_stats = 0;
             }
         }
+        coredump_poll(now);
         /* Los contadores van a la consola también sin broker: es cuando interesa ver crecer la cola. */
         if (last_stats == 0 || now - last_stats >= diag_us) {
             last_stats = now;
@@ -454,6 +460,11 @@ static void publisher_task(void *arg)
 
 esp_err_t publisher_start(void)
 {
+    s_acks = xQueueCreate(ACK_QUEUE_LEN, sizeof(int));
+    if (s_acks == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    coredump_init();
     s_queue_ok = queue_setup();
     ESP_RETURN_ON_ERROR(seq_init(), TAG, "seq_init");
     temp_init();
@@ -466,7 +477,8 @@ esp_err_t publisher_start(void)
 
 void publisher_on_published(int msg_id)
 {
-    /* Si no hay lugar se pierde la confirmación: el evento sale de nuevo y el servidor descarta la copia. */
+    /* Si no hay lugar se pierde la confirmación: el evento o la parte del core dump salen de nuevo y el servidor
+     * descarta la copia. */
     if (s_acks != NULL) {
         xQueueSend(s_acks, &msg_id, 0);
     }

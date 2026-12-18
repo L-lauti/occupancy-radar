@@ -136,4 +136,12 @@ menu "radar-node"
 
     endmenu
 
+    config RADAR_NODE_TEST_CRASH
+        bool "Comando crash para probar el core dump (solo para la placa de pruebas)"
+        default n
+        help
+            Agrega el comando `crash`, que escribe en la direccion 0 y hace caer al nodo: queda un
+            core dump en la flash y se sube al servidor al reconectar. Sirve para probar el camino
+            completo. Nunca en un nodo instalado.
+
 endmenu

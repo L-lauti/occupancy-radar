@@ -1,5 +1,6 @@
 #include "mqtt_msg.h"
 
+#include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -201,6 +202,103 @@ char *mqtt_msg_cmd_ack(const char *id, const char *status, int progress, const c
     if (ok && detail != NULL) {
         ok = cJSON_AddStringToObject(msg, "detail", detail) != NULL;
     }
+    return finish(msg, ok);
+}
+
+/* 0x y 8 dígitos: los PC se mandan como texto, que es como se buscan en el ELF. */
+static cJSON *hex32(uint32_t value)
+{
+    char text[11];
+    snprintf(text, sizeof(text), "0x%08" PRIx32, value);
+    return cJSON_CreateString(text);
+}
+
+static bool is_sha256(const char *text)
+{
+    if (text == NULL || strlen(text) != 64) {
+        return false;
+    }
+    return strspn(text, "0123456789abcdef") == 64;
+}
+
+char *mqtt_msg_coredump_info(const mqtt_msg_coredump_info_t *info)
+{
+    if (info == NULL || !is_sha256(info->sha256) || info->size == 0 || info->elf_sha256 == NULL || info->task == NULL || (info->backtrace == NULL && info->n_backtrace > 0)) {
+        return NULL;
+    }
+    cJSON *msg = new_message();
+    cJSON *pc = hex32(info->pc);
+    bool ok = msg != NULL && pc != NULL && cJSON_AddStringToObject(msg, "sha256", info->sha256) != NULL &&
+              cJSON_AddNumberToObject(msg, "size", info->size) != NULL &&
+              (info->fw != NULL ? cJSON_AddStringToObject(msg, "fw", info->fw) : cJSON_AddNullToObject(msg, "fw")) !=
+                  NULL &&
+              cJSON_AddStringToObject(msg, "elf_sha256", info->elf_sha256) != NULL &&
+              cJSON_AddStringToObject(msg, "task", info->task) != NULL && cJSON_AddItemToObject(msg, "pc", pc);
+    if (!ok) {
+        cJSON_Delete(pc); /* no quedó dentro de msg */
+    }
+    if (ok && info->has_addr) {
+        cJSON *addr = hex32(info->addr);
+        ok = addr != NULL && cJSON_AddItemToObject(msg, "addr", addr);
+        if (!ok) {
+            cJSON_Delete(addr);
+        }
+    }
+    if (ok && info->reason != NULL) {
+        char reason[MQTT_MSG_COREDUMP_REASON_MAX];
+        snprintf(reason, sizeof(reason), "%s", info->reason);
+        ok = cJSON_AddStringToObject(msg, "reason", reason) != NULL;
+    }
+    if (ok && info->n_backtrace > 0) {
+        cJSON *list = cJSON_AddArrayToObject(msg, "backtrace");
+        ok = list != NULL;
+        const size_t n = info->n_backtrace < MQTT_MSG_COREDUMP_BT_MAX ? info->n_backtrace : MQTT_MSG_COREDUMP_BT_MAX;
+        for (size_t i = 0; ok && i < n; ++i) {
+            cJSON *addr = hex32(info->backtrace[i]);
+            ok = addr != NULL && cJSON_AddItemToArray(list, addr);
+            if (!ok) {
+                cJSON_Delete(addr);
+            }
+        }
+        ok = ok && cJSON_AddBoolToObject(msg, "backtrace_corrupted", info->backtrace_corrupted) != NULL;
+    }
+    return finish(msg, ok);
+}
+
+/* Base64 estándar, con relleno. @p out tiene que tener lugar para 4 * ceil(len / 3) + 1 caracteres. */
+static void base64_encode(char *out, const uint8_t *in, size_t len)
+{
+    static const char ALPHABET[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t o = 0;
+    size_t i = 0;
+    for (; i + 2 < len; i += 3) {
+        const uint32_t n = (uint32_t)in[i] << 16 | (uint32_t)in[i + 1] << 8 | (uint32_t)in[i + 2];
+        out[o++] = ALPHABET[(n >> 18) & 0x3F];
+        out[o++] = ALPHABET[(n >> 12) & 0x3F];
+        out[o++] = ALPHABET[(n >> 6) & 0x3F];
+        out[o++] = ALPHABET[n & 0x3F];
+    }
+    if (i < len) {
+        const uint32_t n = (uint32_t)in[i] << 16 | (i + 1 < len ? (uint32_t)in[i + 1] << 8 : 0);
+        out[o++] = ALPHABET[(n >> 18) & 0x3F];
+        out[o++] = ALPHABET[(n >> 12) & 0x3F];
+        out[o++] = i + 1 < len ? ALPHABET[(n >> 6) & 0x3F] : '=';
+        out[o++] = '=';
+    }
+    out[o] = '\0';
+}
+
+char *mqtt_msg_coredump_chunk(const char *sha256, uint32_t off, const uint8_t *data, size_t len)
+{
+    if (!is_sha256(sha256) || data == NULL || len == 0 || len > MQTT_MSG_COREDUMP_CHUNK_MAX) {
+        return NULL;
+    }
+    char encoded[(MQTT_MSG_COREDUMP_CHUNK_MAX + 2) / 3 * 4 + 1];
+    base64_encode(encoded, data, len);
+    cJSON *msg = new_message();
+    const bool ok = msg != NULL && cJSON_AddStringToObject(msg, "sha256", sha256) != NULL &&
+                    cJSON_AddNumberToObject(msg, "off", off) != NULL &&
+                    cJSON_AddStringToObject(msg, "data", encoded) != NULL;
     return finish(msg, ok);
 }
 
