@@ -75,4 +75,4 @@ Con la placa de pruebas, que trae el comando `crash` (`CONFIG_RADAR_NODE_TEST_CR
 - [x] Payloads del resumen y de las partes con tests en la PC (con UBSan; en el CI también con ASan)
 - [x] Envío en el firmware con confirmación de cada parte; compila para el ESP32-C3 y para la placa de pruebas, sin warnings
 - [x] Ingesta, almacenamiento, API y tarjeta «Fallas» en la página, con tests del servidor
-- [ ] Prueba de punta a punta con la placa de pruebas
+- [x] Prueba de punta a punta con la placa de pruebas el 18/12/2026: volcado de 20.612 bytes entero, leído con el ELF y sin reenvíos ([resultado](../testing.md#core-dump-de-una-falla))

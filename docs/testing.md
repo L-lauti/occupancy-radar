@@ -87,6 +87,19 @@ Hace falta la compilación de pruebas (perfil `sdkconfig.esp32-pruebas`), que tr
    Tiene que mostrar la tarea `commands` y la pila de llamadas hasta `crash_now` en `commands.c`.
 5. Reiniciar el nodo: no tiene que volver a mandar nada (la partición quedó borrada).
 
+| Fecha | Placa | Firmware | Resultado |
+|---|---|---|---|
+| 18/12/2026 | ESP32-WROOM-32 v1.0 (pruebas) | 0.4.0-esp32.3-coredump | OK: volcado de 20.612 bytes en 41 partes, entero a los 12,6 s del arranque, leído con el ELF y sin reenvíos después de reiniciar |
+
+Detalles:
+
+- La placa se actualizó por OTA desde el servidor y pasó el autotest en 8 s. Al arrancar, la partición `coredump` estaba vacía y no mandó nada.
+- El comando `crash` (el mismo que manda el botón de la página) colgó la tarea `commands` con `StoreProhibited`. ESP-IDF guardó 20.612 bytes en 0,3 s y la placa arrancó con `reset=panic`. Al segundo del arranque la consola mostró `coredump_found` con el mismo sha256 que guardó después el servidor.
+- Al reconectarse llegaron el resumen y la alerta «se reinició por una falla: StoreProhibited en la tarea commands (pc 0x400daba2)». La ingesta no registró partes repetidas: no hizo falta reenviar nada. El sha256 del ELF del volcado coincidió con el del firmware subido.
+- El archivo descargado de la API tenía el mismo sha256. `idf.py coredump-info` mostró `crash_now()` en `commands.c:91`, llamada desde `do_crash`, `execute` y `commands_task`, y el estado de las otras tareas.
+- Después de `reboot`, la placa arrancó con `reset=sw`, sin `coredump_found`, y el servidor siguió con un solo volcado y sin alertas nuevas.
+- La cola de eventos no perdió nada con la falla: 27 eventos (seq 1847 a 1873), ninguno perdido ni repetido. Los 4 que llegaron tarde (hasta 12 s) son los de la falla y el reinicio. La primera revisión con `--since` marcó un hueco falso: los eventos 1706 y 1707, de la prueba con corte de energía, no traen `ts` porque la placa todavía no tenía hora. Desde entonces, `tools/faults` ubica por su `seq` los eventos sin `ts`.
+
 ### Broker detenido 10 minutos
 
 Lo que verifica: que los eventos generados sin broker esperan en la cola del nodo y llegan después, sin que falte ni se repita ninguno ([ADR 0005](decisions/0005-cola-de-eventos.md)).
