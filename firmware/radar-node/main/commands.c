@@ -14,6 +14,7 @@
 #include "led.h"
 #include "mqtt_link.h"
 #include "mqtt_msg.h"
+#include "ota.h"
 #include "radar.h"
 
 #define QUEUE_LEN 4
@@ -28,8 +29,14 @@
 
 static const char *TAG = "commands";
 
-static const char *const NAMES_WITH_LED[] = {"reboot", "identify", "radar_reset"};
-static const char *const NAMES_WITHOUT_LED[] = {"reboot", "radar_reset"};
+static const char *const NAMES_WITH_LED[] = {"reboot", "identify", "radar_reset", "ota"};
+static const char *const NAMES_WITHOUT_LED[] = {"reboot", "radar_reset", "ota"};
+
+/* Lo que pasa por la cola: el comando y, si es `ota`, sus argumentos ya leídos. */
+typedef struct {
+    mqtt_msg_cmd_t cmd;
+    mqtt_msg_ota_args_t ota;
+} queued_cmd_t;
 
 static QueueHandle_t s_queue;
 
@@ -67,10 +74,16 @@ static void do_reboot(const mqtt_msg_cmd_t *cmd)
     esp_restart();
 }
 
-static void execute(const mqtt_msg_cmd_t *cmd)
+static void execute(const queued_cmd_t *item)
 {
+    const mqtt_msg_cmd_t *cmd = &item->cmd;
     ESP_LOGI(TAG, "cmd id=%s cmd=%s", cmd->id, cmd->cmd);
-    if (strcmp(cmd->cmd, "reboot") == 0) {
+    if (strcmp(cmd->cmd, "ota") == 0) {
+        ota_start(cmd->id, &item->ota);
+    } else if (ota_busy()) {
+        /* Durante la descarga no se reinicia ni se toca el radar: se cortaría la actualización. */
+        ack(cmd->id, "failed", "hay una actualización en curso");
+    } else if (strcmp(cmd->cmd, "reboot") == 0) {
         do_reboot(cmd);
     } else if (strcmp(cmd->cmd, "identify") == 0) {
         if (led_identify(IDENTIFY_MS)) {
@@ -95,17 +108,17 @@ static void execute(const mqtt_msg_cmd_t *cmd)
 static void commands_task(void *arg)
 {
     (void)arg;
-    mqtt_msg_cmd_t cmd;
+    static queued_cmd_t item;
     for (;;) {
-        if (xQueueReceive(s_queue, &cmd, portMAX_DELAY) == pdTRUE) {
-            execute(&cmd);
+        if (xQueueReceive(s_queue, &item, portMAX_DELAY) == pdTRUE) {
+            execute(&item);
         }
     }
 }
 
 esp_err_t commands_start(void)
 {
-    s_queue = xQueueCreate(QUEUE_LEN, sizeof(mqtt_msg_cmd_t));
+    s_queue = xQueueCreate(QUEUE_LEN, sizeof(queued_cmd_t));
     if (s_queue == NULL) {
         return ESP_ERR_NO_MEM;
     }
@@ -117,15 +130,17 @@ esp_err_t commands_start(void)
 
 void commands_on_message(const char *data, size_t len)
 {
-    mqtt_msg_cmd_t cmd;
-    switch (mqtt_msg_parse_cmd(data, len, &cmd)) {
+    /* Estático: corre siempre en la tarea de esp-mqtt y así no ocupa su stack. */
+    static queued_cmd_t item;
+    mqtt_msg_cmd_t *cmd = &item.cmd;
+    switch (mqtt_msg_parse_cmd(data, len, cmd)) {
     case MQTT_MSG_CMD_OK:
         break;
     case MQTT_MSG_CMD_BAD_VERSION:
-        ack(cmd.id, "failed", "versión de contrato no soportada");
+        ack(cmd->id, "failed", "versión de contrato no soportada");
         return;
     case MQTT_MSG_CMD_NO_CMD:
-        ack(cmd.id, "failed", "falta el comando");
+        ack(cmd->id, "failed", "falta el comando");
         return;
     case MQTT_MSG_CMD_NO_ID:
     case MQTT_MSG_CMD_BAD_JSON:
@@ -134,13 +149,22 @@ void commands_on_message(const char *data, size_t len)
         ESP_LOGW(TAG, "cmd_invalid len=%u", (unsigned)len);
         return;
     }
-    if (s_queue == NULL || xQueueSend(s_queue, &cmd, 0) != pdTRUE) {
-        ack(cmd.id, "failed", "el nodo está ocupado con otros comandos");
+    if (strcmp(cmd->cmd, "ota") == 0) {
+        if (!mqtt_msg_parse_ota_args(data, len, &item.ota)) {
+            ack(cmd->id, "failed", "faltan datos de la actualización");
+            return;
+        }
+    } else {
+        memset(&item.ota, 0, sizeof(item.ota));
+    }
+    if (s_queue == NULL || xQueueSend(s_queue, &item, 0) != pdTRUE) {
+        ack(cmd->id, "failed", "el nodo está ocupado con otros comandos");
     }
 }
 
 void commands_on_connect(void)
 {
+    ota_on_connect();
     nvs_handle_t nvs;
     if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) {
         return;

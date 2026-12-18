@@ -20,7 +20,7 @@ esp_err_t commands_start(void);
 /** Para mqtt_link_config_t.on_cmd. */
 void commands_on_message(const char *data, size_t len);
 
-/** Para llamar en cada conexión: confirma un reboot pedido antes de reiniciar. */
+/** Para llamar en cada conexión: responde el reboot o la OTA que quedaron pendientes del reinicio. */
 void commands_on_connect(void);
 
 /** Nombres de los comandos que entiende este nodo, para el `cmds` del status. */

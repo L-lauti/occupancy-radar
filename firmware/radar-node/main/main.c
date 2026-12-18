@@ -1,12 +1,15 @@
 /*
- * radar-node, fase 2 (en curso).
+ * radar-node, fase 2.
  *
  * Arranca, escribe en el log un banner de identidad y empieza a leer el
  * LD2450 por la UART1. Si el nodo está aprovisionado (partición certs, ver
  * tools/provision), se conecta al Wi-Fi y al broker MQTT con mTLS, publica
- * telemetría, eventos, diagnóstico y log, y atiende comandos. Sin
- * aprovisionar, solo escribe el latido por la consola. Lo que falta de la
- * fase 2 es la OTA.
+ * telemetría, eventos, diagnóstico y log, y atiende comandos, la OTA
+ * incluida. Sin aprovisionar, solo escribe el latido por la consola.
+ *
+ * Si arranca una versión nueva que todavía está a prueba, el autotest de la
+ * OTA espera Wi-Fi, broker y tramas del radar; si no llegan a tiempo, vuelve
+ * a la versión anterior.
  *
  * Las líneas del log usan pares clave=valor (en inglés) para que las
  * herramientas puedan parsearlas.
@@ -39,6 +42,7 @@
 #include "mqtt_link.h"
 #include "mqtt_msg.h"
 #include "net.h"
+#include "ota.h"
 #include "publisher.h"
 #include "radar.h"
 #include "remote_log.h"
@@ -145,6 +149,8 @@ static bool start_network(void)
         ESP_LOGW(TAG, "device_id_mismatch mac_id=%s provisioned=%s", s_mac_id, creds.device_id);
     }
 
+    ota_set_ca(creds.ca_pem);
+
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     wallclock_start();
@@ -187,6 +193,26 @@ static bool start_network(void)
     return true;
 }
 
+/* Chequeos del autotest de una versión nueva (ver ota_boot()). */
+static uint32_t selftest_checks(void)
+{
+    uint32_t passed = 0;
+    if (net_is_connected()) {
+        passed |= OTA_CHECK_WIFI;
+    }
+    if (mqtt_link_is_connected()) {
+        passed |= OTA_CHECK_BROKER;
+    }
+    /* En una variable: con el valor 0 la comparación directa sería siempre cierta y -Wtype-limits avisa. */
+    static const uint32_t radar_frames = CONFIG_RADAR_NODE_OTA_SELFTEST_RADAR_FRAMES;
+    radar_stats_t radar;
+    radar_get_stats(&radar);
+    if (radar.parser.reports >= radar_frames) {
+        passed |= OTA_CHECK_RADAR;
+    }
+    return passed;
+}
+
 void app_main(void)
 {
     log_boot_banner();
@@ -197,6 +223,10 @@ void app_main(void)
     if (radar_err != ESP_OK) {
         /* Sin radar el nodo sigue arrancando: igual informa su estado por la red. */
         ESP_LOGE(TAG, "radar_start_failed err=%s", esp_err_to_name(radar_err));
+    }
+    const esp_err_t ota_err = ota_boot(selftest_checks, CONFIG_RADAR_NODE_OTA_SELFTEST_TIMEOUT_S);
+    if (ota_err != ESP_OK) {
+        ESP_LOGE(TAG, "ota_boot_failed err=%s", esp_err_to_name(ota_err));
     }
     const bool online = start_network();
 

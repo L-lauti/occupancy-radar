@@ -220,3 +220,29 @@ mqtt_msg_cmd_result_t mqtt_msg_parse_cmd(const char *data, size_t len, mqtt_msg_
     cJSON_Delete(msg);
     return result;
 }
+
+bool mqtt_msg_parse_ota_args(const char *data, size_t len, mqtt_msg_ota_args_t *out)
+{
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    if (data == NULL || len == 0) {
+        return false;
+    }
+    cJSON *msg = cJSON_ParseWithLength(data, len);
+    const cJSON *args = cJSON_GetObjectItemCaseSensitive(msg, "args");
+    const cJSON *size = cJSON_GetObjectItemCaseSensitive(args, "size");
+    bool ok = cJSON_IsObject(args) && copy_string(args, "version", out->version, sizeof(out->version)) &&
+              copy_string(args, "url", out->url, sizeof(out->url)) &&
+              copy_string(args, "sha256", out->sha256, sizeof(out->sha256)) && cJSON_IsNumber(size) &&
+              size->valuedouble >= 1.0 && size->valuedouble <= (double)UINT32_MAX &&
+              floor(size->valuedouble) == size->valuedouble;
+    if (ok) {
+        out->size = (uint32_t)size->valuedouble;
+    } else {
+        memset(out, 0, sizeof(*out));
+    }
+    cJSON_Delete(msg);
+    return ok;
+}

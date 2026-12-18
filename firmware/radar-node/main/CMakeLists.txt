@@ -1,6 +1,6 @@
 idf_component_register(
     SRCS "main.c" "radar.c" "commands.c" "led.c" "publisher.c" "remote_log.c" "sysinfo.c" "wallclock.c"
     INCLUDE_DIRS "."
-    PRIV_REQUIRES devcfg ld2450 net mqtt_link app_update esp_app_format esp_driver_gpio esp_driver_tsens
+    PRIV_REQUIRES devcfg ld2450 net mqtt_link ota app_update esp_app_format esp_driver_gpio esp_driver_tsens
                   esp_driver_uart esp_event esp_netif esp_timer nvs_flash spi_flash
 )

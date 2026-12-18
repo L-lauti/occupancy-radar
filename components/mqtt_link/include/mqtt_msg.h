@@ -90,6 +90,26 @@ typedef enum {
  */
 mqtt_msg_cmd_result_t mqtt_msg_parse_cmd(const char *data, size_t len, mqtt_msg_cmd_t *out);
 
+/* Tamaños de los campos de `args` del comando `ota`, con el NUL. */
+#define MQTT_MSG_OTA_VERSION_MAX 32 /**< Como `version` de esp_app_desc_t. */
+#define MQTT_MSG_OTA_URL_MAX 256
+#define MQTT_MSG_OTA_SHA256_MAX 65 /**< 64 dígitos hexadecimales. */
+
+typedef struct {
+    char version[MQTT_MSG_OTA_VERSION_MAX];
+    char url[MQTT_MSG_OTA_URL_MAX];
+    char sha256[MQTT_MSG_OTA_SHA256_MAX];
+    uint32_t size; /**< Bytes de la imagen. */
+} mqtt_msg_ota_args_t;
+
+/**
+ * Lee `args` de un comando `ota` (el mismo mensaje que mqtt_msg_parse_cmd()).
+ * Devuelve false si falta un campo, si tiene otro tipo o no entra, o si
+ * `size` no es un entero de 1 a UINT32_MAX. Qué significan los valores lo
+ * valida el componente ota.
+ */
+bool mqtt_msg_parse_ota_args(const char *data, size_t len, mqtt_msg_ota_args_t *out);
+
 #ifdef __cplusplus
 }
 #endif
