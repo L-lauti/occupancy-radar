@@ -4,6 +4,9 @@
 #
 #   idf.py -B build-esp32 -D IDF_TARGET=esp32 -D SDKCONFIG=build-esp32/sdkconfig \
 #          -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.esp32-pruebas" build
+#
+# Las versiones de los componentes del registro quedan en dependencies.lock.esp32, aparte del
+# dependencies.lock del ESP32-C3 (ver CMakeLists.txt).
 
 CONFIG_IDF_TARGET="esp32"
 
@@ -17,6 +20,9 @@ CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 
 # Sin radar: el autotest de la OTA no pide tramas. Para probar el rollback se compila con 20.
 CONFIG_RADAR_NODE_OTA_SELFTEST_RADAR_FRAMES=0
+
+# Sin radar, una persona simulada entra y sale cada 30 s para que haya eventos (para probar la cola).
+CONFIG_RADAR_NODE_FAKE_RADAR=y
 
 # UART1 del radar en GPIO16 y GPIO17, libres en el WROOM-32 (en un WROVER son de la PSRAM).
 CONFIG_RADAR_NODE_LD2450_RX_GPIO=16
