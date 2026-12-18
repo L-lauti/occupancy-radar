@@ -55,6 +55,8 @@ class Target:
     y: int
     speed: int = 0
     res: int = 360
+    # Solo lo sabe el simulador: es un reflejo y no una persona. No va en la trama.
+    ghost: bool = field(default=False, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
