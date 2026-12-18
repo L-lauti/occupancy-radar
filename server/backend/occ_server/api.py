@@ -241,6 +241,8 @@ def build_api(settings: config.Settings) -> APIRouter:
     ) -> dict[str, Any]:
         if dev.get("state") != "online":
             raise HTTPException(409, "El dispositivo no está conectado.")
+        if not store.is_responsive(dev, time.time()):
+            raise HTTPException(409, "El dispositivo no manda nada hace más de un minuto y medio.")
         if cmd not in dev.get("cmds", []):
             raise HTTPException(409, f"El dispositivo no anuncia el comando {cmd}.")
         rec = await store.create_command(r, dev["id"], cmd, args, user, time.time())

@@ -64,8 +64,16 @@ Antes de desconectarse a propósito:
 | `ota` | se reinicia para arrancar con el firmware nuevo | información |
 | `shutdown` | se apaga | atención |
 | `conn_lost` | el testamento: se cortó la conexión sin aviso | atención |
+| `timeout` | lo pone el servidor, no el dispositivo: no llegó nada en 90 s | atención |
 
 Volver a conectarse después de estar desconectado genera una alerta de información.
+
+El testamento no alcanza en todos los casos. Si el broker se reinicia (por ejemplo, porque se apagó la Raspberry Pi) mientras un dispositivo está conectado, nadie publica su testamento, y el broker restaura el último `status` retenido, que dice `online`. Por eso el servidor usa `diag`, que llega cada 30 s, como latido:
+
+- Si pasan 90 s sin ningún mensaje en vivo de un dispositivo en línea, lo da por desconectado con el motivo `timeout`, genera una alerta y deja de aceptarle comandos.
+- Los mensajes retenidos que el broker repite al reconectarse no cuentan como señal de vida: solo sirven para conocer el estado de un dispositivo que el servidor todavía no vio nunca.
+- Cuando vuelve a llegar cualquier mensaje en vivo del dispositivo, el servidor lo marca en línea otra vez.
+- La API tampoco acepta comandos para un dispositivo en línea que no manda nada hace más de 90 s, aunque la ingesta todavía no lo haya marcado.
 
 ### `telemetry`
 

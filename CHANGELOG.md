@@ -43,3 +43,7 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 - El dispositivo virtual informa el arranque en frío como `power_on`, igual que el firmware y el contrato.
 - El nodo no intenta conectarse al broker mientras el Wi-Fi no tiene IP: el log ya no se llena de `Host is unreachable` al arrancar ni cuando se cae el Wi-Fi.
 - El roadmap pone el servidor de la flota antes que el firmware y suma una fase para AWS IoT Core.
+
+### Corregido
+
+- Después de reiniciar la Raspberry Pi, un dispositivo que se había desconectado mientras estaba apagada seguía en línea y aceptaba comandos: el broker restauraba su `status` retenido y nadie publicaba el testamento. Ahora la ingesta ignora los `status` retenidos de los dispositivos que ya conoce y da por desconectado al que no manda nada en 90 s.

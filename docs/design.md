@@ -183,7 +183,7 @@ Riesgos que hay que medir en la placa:
 - `mosquitto`: solo el puerto 8883, `require_certificate`, `use_identity_as_username`, archivo de ACL.
 - `pki-init`: crea la CA y los certificados del servidor y los renueva antes de que venzan.
 - `redis`: registro de dispositivos, último estado, streams de eventos, logs y alertas, comandos, usuarios.
-- `ingest`: Python 3.11+, cliente MQTT con asyncio → Redis, deduplicación, alertas (dispositivo desconectado por LWT, temperatura alta, cola desbordada, heap bajo, comandos fallidos).
+- `ingest`: Python 3.11+, cliente MQTT con asyncio → Redis, deduplicación, alertas (dispositivo desconectado por LWT o porque dejó de mandar mensajes, temperatura alta, cola desbordada, heap bajo, comandos fallidos).
 - `api`: FastAPI con una página en HTML/JS sin dependencias externas (actualizaciones en vivo con server-sent events): login, flota, alta y baja de dispositivos, comandos, logs, alertas, subida de firmware y OTA, archivos de firmware por HTTPS. La edición de la configuración llega en la fase 4.
 - Calidad del código Python: ruff, pytest, type hints.
 

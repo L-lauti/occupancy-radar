@@ -1,6 +1,7 @@
 import asyncio
 import io
 import json
+import time
 import zipfile
 from collections.abc import Iterator
 from typing import Any
@@ -12,7 +13,7 @@ from cryptography import x509
 from fakeredis import FakeAsyncRedis
 from fastapi.testclient import TestClient
 
-from occ_server import api, auth, config, ingest, pki
+from occ_server import api, auth, config, ingest, pki, store
 
 HEADERS = {"X-Requested-With": "occ"}
 CODE = "ABCD-EFGH"
@@ -52,7 +53,7 @@ def logged(client: TestClient) -> TestClient:
 def _ingest(server: fakeredis.FakeServer, device_id: str, kind: str, msg: dict[str, Any]) -> str:
     async def run() -> str:
         r = FakeAsyncRedis(server=server, decode_responses=True)
-        return await ingest.handle(r, f"occ/v1/{device_id}/{kind}", json.dumps(msg).encode(), 1.0)
+        return await ingest.handle(r, f"occ/v1/{device_id}/{kind}", json.dumps(msg).encode(), time.time())
 
     return asyncio.run(run())
 
@@ -168,6 +169,19 @@ def test_commands_go_out_only_to_connected_devices(
     assert _ingest(redis_server, device_id, "cmd/ack", ack) == "ack:done"
     [cmd] = logged.get(f"/api/devices/{device_id}/commands").json()
     assert (cmd["status"], cmd["user"]) == ("done", "lauti")
+
+
+def test_no_commands_to_a_device_that_went_silent(
+    logged: TestClient, redis_server: fakeredis.FakeServer, publisher: FakePublisher
+) -> None:
+    # Quedó «en línea» desde antes de reiniciar el broker, pero no manda nada hace rato.
+    device_id, _ = _add_device(logged)
+    _online(redis_server, device_id)
+    stale = time.time() - store.STALE_AFTER - 1
+    asyncio.run(FakeAsyncRedis(server=redis_server).hset(f"device:{device_id}", "last_seen", stale))
+    res = logged.post(f"/api/devices/{device_id}/commands", json={"cmd": "reboot"})
+    assert res.status_code == 409 and "no manda nada" in res.json()["detail"]
+    assert publisher.sent == []
 
 
 def test_firmware_upload_and_ota(

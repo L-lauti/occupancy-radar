@@ -31,6 +31,9 @@ STREAM_MAX = 1000
 SEEN_MAX = 5000
 COMMANDS_KEPT = 50
 COMMAND_TTL = 30 * 86400
+# Un dispositivo en línea manda `diag` cada 30 s. Si pasa este tiempo sin que mande nada, se lo da
+# por desconectado aunque el testamento no haya llegado (ver ingest.expire_silent).
+STALE_AFTER = 90.0
 
 
 def _loads(raw: str | None) -> Any:
@@ -77,6 +80,12 @@ async def get_device(r: Redis, device_id: str) -> dict[str, Any] | None:
     dev["telemetry"] = _loads(await r.get(f"telemetry:{device_id}"))
     dev["diag"] = _loads(await r.get(f"diag:{device_id}"))
     return dev
+
+
+def is_responsive(dev: dict[str, Any], now: float) -> bool:
+    """En línea y con noticias recientes. `last_seen` solo lo mueven los mensajes en vivo, no los
+    retenidos que el broker repite al reconectarse."""
+    return dev.get("state") == "online" and now - float(dev.get("last_seen", 0)) <= STALE_AFTER
 
 
 async def list_devices(r: Redis) -> list[dict[str, Any]]:
