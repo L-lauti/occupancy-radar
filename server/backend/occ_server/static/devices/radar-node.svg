@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320">
+  <!-- Ilustración del nodo radar (ESP32-C3 + LD2450 en su caja). Se reemplaza por una foto real cuando haya. -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e2e5e9"/>
+    </linearGradient>
+    <linearGradient id="side" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c9ced5"/>
+      <stop offset="1" stop-color="#a9afb8"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2d333c"/>
+      <stop offset="1" stop-color="#101216"/>
+    </linearGradient>
+    <radialGradient id="led">
+      <stop offset="0" stop-color="#eaff7c"/>
+      <stop offset="1" stop-color="#d4f04a" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="window">
+      <rect x="182" y="98" width="112" height="84" rx="18"/>
+    </clipPath>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+  </defs>
+
+  <g fill="none" stroke="#b9d42c" stroke-width="7" stroke-linecap="round">
+    <path d="M333 100.7A112 112 0 0 1 333 219.3M143 219.3A112 112 0 0 1 143 100.7"/>
+    <path d="M356.7 85.8A140 140 0 0 1 356.7 234.2M119.3 234.2A140 140 0 0 1 119.3 85.8" opacity="0.55"/>
+    <path d="M380.5 71A168 168 0 0 1 380.5 249M95.5 249A168 168 0 0 1 95.5 71" opacity="0.25"/>
+  </g>
+
+  <ellipse cx="248" cy="262" rx="90" ry="9" fill="#0b0d10" opacity="0.22" filter="url(#soft)"/>
+  <rect x="172" y="90" width="148" height="160" rx="34" fill="url(#side)"/>
+  <rect x="164" y="80" width="148" height="160" rx="34" fill="url(#body)"/>
+  <path d="M180 82.5h116" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+
+  <rect x="182" y="98" width="112" height="84" rx="18" fill="url(#glass)"/>
+  <g fill="#d3ae57">
+    <rect x="200" y="122" width="10" height="10" rx="2"/>
+    <rect x="222" y="122" width="10" height="10" rx="2"/>
+    <rect x="244" y="122" width="10" height="10" rx="2"/>
+    <rect x="266" y="122" width="10" height="10" rx="2"/>
+    <rect x="200" y="146" width="10" height="10" rx="2"/>
+    <rect x="222" y="146" width="10" height="10" rx="2"/>
+    <rect x="244" y="146" width="10" height="10" rx="2"/>
+    <rect x="266" y="146" width="10" height="10" rx="2"/>
+  </g>
+  <path d="M205 132v14M227 132v14M249 132v14M271 132v14" stroke="#d3ae57" stroke-width="2" opacity="0.7"/>
+  <path d="M182 160 250 98h26l-94 84z" fill="#ffffff" opacity="0.06" clip-path="url(#window)"/>
+
+  <path d="M204 210h16M256 210h16" stroke="#c3c8cf" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="238" cy="210" r="13" fill="url(#led)"/>
+  <circle cx="238" cy="210" r="4.5" fill="#d4f04a" stroke="#9fb526" stroke-width="1"/>
+</svg>

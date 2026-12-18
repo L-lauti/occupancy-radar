@@ -18,14 +18,14 @@ Tabla: [`firmware/radar-node/partitions.csv`](../../firmware/radar-node/partitio
 | `nvs` | data / nvs | 0x9000 | 48 KB | Credenciales Wi-Fi, configuración del dispositivo, contador `seq` de eventos. Las páginas extra reparten el desgaste de las escrituras frecuentes de `seq`. |
 | `otadata` | data / ota | 0x15000 | 8 KB | Qué slot OTA arranca y el estado del rollback. |
 | `phy_init` | data / phy | 0x17000 | 4 KB | Datos de calibración de RF (estándar). |
-| `nvs_keys` | data / nvs_keys | 0x18000 | 4 KB | Reservada para las claves de cifrado del NVS con el esquema basado en el cifrado de la flash (fase 7). ESP-IDF también tiene un esquema basado en HMAC, para chips con periférico HMAC, que no necesita esta partición; la elección se hace en la fase 7, y reservar 4 KB ahora deja abiertas las dos opciones. |
-| `certs` | data / nvs | 0x19000 | 28 KB | Certificado de la CA, certificado del dispositivo y clave privada, escritos por `tools/provision`. Hay lugar para dos juegos de certificados durante una rotación. Cifrada en la fase 7. |
+| `nvs_keys` | data / nvs_keys | 0x18000 | 4 KB | Reservada para las claves de cifrado del NVS con el esquema basado en el cifrado de la flash (fase 6). ESP-IDF también tiene un esquema basado en HMAC, para chips con periférico HMAC, que no necesita esta partición; la elección se hace en la fase 6, y reservar 4 KB ahora deja abiertas las dos opciones. |
+| `certs` | data / nvs | 0x19000 | 28 KB | Certificado de la CA, certificado del dispositivo y clave privada, escritos por `tools/provision`. Hay lugar para dos juegos de certificados durante una rotación. Cifrada en la fase 6. |
 | `ota_0` | app / ota_0 | 0x20000 | 1792 KB | Slot A de la app. |
 | `ota_1` | app / ota_1 | 0x1E0000 | 1792 KB | Slot B de la app. |
-| `coredump` | data / coredump | 0x3A0000 | 64 KB | Core dump en formato ELF de la última falla, que se sube en la fase 5. |
-| `eventq` | data / littlefs | 0x3B0000 | 320 KB | Cola de eventos persistente (fase 3). A unos 200 bytes por evento, entran bastante más de mil eventos. |
+| `coredump` | data / coredump | 0x3A0000 | 64 KB | Core dump en formato ELF de la última falla, que se sube en la fase 4. |
+| `eventq` | data / littlefs | 0x3B0000 | 320 KB | Cola de eventos persistente (fase 4). A unos 200 bytes por evento, entran bastante más de mil eventos. |
 
-Dos slots OTA iguales y **sin partición factory**: una imagen factory ocuparía otros 1,75 MB, y el rollback ya lo resuelven los dos slots junto con el rollback de apps del bootloader (fase 5).
+Dos slots OTA iguales y **sin partición factory**: una imagen factory ocuparía otros 1,75 MB, y el rollback ya lo resuelven los dos slots junto con el rollback de apps del bootloader (fase 2).
 
 ## Controles
 

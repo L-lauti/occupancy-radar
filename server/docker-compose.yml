@@ -1,0 +1,108 @@
+# Servidor de occupancy-radar. Se levanta en la Raspberry Pi con:
+#   cp .env.example .env    # y completar SERVER_HOSTS
+#   docker compose up -d --build
+
+name: occupancy-radar
+
+x-backend: &backend
+  build: ./backend
+  image: occupancy-radar-backend:local
+  restart: unless-stopped
+  environment:
+    SERVER_HOSTS: ${SERVER_HOSTS:?Falta SERVER_HOSTS en server/.env}
+    REDIS_URL: redis://redis:6379/0
+    MQTT_HOST: mosquitto
+    MQTT_PORT: "8883"
+    HTTPS_PORT: ${HTTPS_PORT:-443}
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  # Crea la CA y los certificados del servidor la primera vez, y los renueva si cambian los nombres
+  # de SERVER_HOSTS o están por vencer. Corre y termina.
+  pki-init:
+    <<: *backend
+    restart: "no"
+    user: "0:0"
+    command: ["python", "-m", "occ_server.pki", "init"]
+    volumes:
+      - pki:/pki
+
+  mosquitto:
+    build: ./mosquitto
+    image: occupancy-radar-mosquitto:local
+    restart: unless-stopped
+    depends_on:
+      pki-init:
+        condition: service_completed_successfully
+    ports:
+      - "8883:8883"
+    volumes:
+      - pki:/pki:ro
+      - mosquitto-data:/mosquitto/data
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "300", "10"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  ingest:
+    <<: *backend
+    command: ["python", "-m", "occ_server.ingest"]
+    depends_on:
+      pki-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+    volumes:
+      - pki:/pki:ro
+
+  api:
+    <<: *backend
+    command:
+      - uvicorn
+      - occ_server.api:create_app
+      - --factory
+      - --host=0.0.0.0
+      - --port=8443
+      - --ssl-certfile=/pki/web.crt
+      - --ssl-keyfile=/pki/web.key
+      - --no-server-header
+    depends_on:
+      pki-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    ports:
+      - "${HTTPS_PORT:-443}:8443"
+    volumes:
+      - pki:/pki:ro
+      - firmware:/data/firmware
+
+volumes:
+  pki:
+  firmware:
+  redis-data:
+  mosquitto-data:

@@ -28,7 +28,7 @@ Ante la duda sobre un dato de hardware, se consulta la hoja de datos o se mide; 
 
 ## Operaciones irreversibles
 
-Quemar eFuses (Secure Boot, cifrado de flash) o cualquier otra operación irreversible nunca forma parte del trabajo normal. Se hace solo en una placa de repuesto, la hace el dueño del proyecto y sigue el procedimiento documentado (fase 7).
+Quemar eFuses (Secure Boot, cifrado de flash) o cualquier otra operación irreversible nunca forma parte del trabajo normal. Se hace solo en una placa de repuesto, la hace el dueño del proyecto y sigue el procedimiento documentado (fase 6).
 
 ## Tests
 

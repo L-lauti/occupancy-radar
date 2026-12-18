@@ -12,7 +12,7 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # Consola por el USB-Serial-JTAG integrado. UART1 queda libre para el radar.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
-# Guardar los volcados de fallas en la flash para leerlos después (en la fase 5 se suben de forma remota).
+# Guardar los volcados de fallas en la flash para leerlos después (en la fase 4 se suben de forma remota).
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 

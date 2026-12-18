@@ -1,3 +1,10 @@
 # Herramientas de desarrollo y del CI. Versiones fijas para que lo local coincida con el CI; Dependabot propone las actualizaciones.
 ruff==0.17.8
 pytest==9.2.0
+pytest-asyncio==1.5.0
+fakeredis==2.41.0
+httpx2==2.18.1
+
+# Dependencias del backend y del dispositivo virtual, para correr sus tests.
+-r server/backend/requirements.txt
+-r tools/virtual_device/requirements.txt
