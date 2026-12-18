@@ -17,7 +17,7 @@ Las ACL del broker (`server/mosquitto/acl`) dejan que cada dispositivo publique 
 
 | El dispositivo publica | El dispositivo lee |
 |---|---|
-| `status`, `telemetry`, `events`, `diag`, `log`, `cmd/ack` | `cmd`, `config` |
+| `status`, `telemetry`, `events`, `diag`, `log`, `cmd/ack`, `coredump` | `cmd`, `config` |
 
 ## Reglas generales
 
@@ -37,6 +37,7 @@ Las ACL del broker (`server/mosquitto/acl`) dejan que cada dispositivo publique 
 | `log` | dispositivo → servidor | 1 | no | mensajes de log que valen la pena ver de forma remota |
 | `cmd` | servidor → dispositivo | 1 | no | cuando alguien manda un comando desde la página |
 | `cmd/ack` | dispositivo → servidor | 1 | no | cada cambio de estado de un comando |
+| `coredump` | dispositivo → servidor | 1 | no | después de arrancar, si quedó guardado el core dump de una falla |
 | `config` | servidor → dispositivo | 1 | sí | reservado para la configuración remota (fase 4) |
 
 ### `status`
@@ -148,6 +149,7 @@ Los umbrales tienen histéresis para que un valor que oscila en el borde no gene
 | `identify` | | hace parpadear el LED para encontrarlo físicamente |
 | `radar_reset` | | reinicia el radar sin reiniciar el ESP32 |
 | `ota` | `version`, `url`, `sha256`, `size` | actualiza el firmware (ver abajo) |
+| `crash` | | solo en la compilación de pruebas (`CONFIG_RADAR_NODE_TEST_CRASH`): se cuelga a propósito, para probar el core dump |
 
 El servidor manda un comando solo si el dispositivo está conectado y lo anuncia en `status.cmds`.
 
@@ -158,6 +160,55 @@ El servidor manda un comando solo si el dispositivo está conectado y lo anuncia
 ```
 
 `status` es `accepted`, `in_progress`, `done` o `failed`; `progress` (0 a 100) y `detail` son opcionales. Un `failed` genera una alerta de atención con el `detail`, por ejemplo "occ-a1b2c3 no pudo actualizar el firmware: volvió a la 0.2.0".
+
+### `coredump`
+
+Cuando el nodo se cuelga (una excepción, un `abort()`, un `assert`, el watchdog), ESP-IDF guarda un core dump en formato ELF en la partición `coredump` (64 KB) antes de reiniciar. En el arranque siguiente el nodo lo manda por este topic, en dos clases de mensaje que se distinguen por sus campos.
+
+Primero, el resumen:
+
+```json
+{"v": 1, "sha256": "9b1c...", "size": 18432, "fw": "0.4.0", "elf_sha256": "3c1f0a9be",
+ "task": "commands", "pc": "0x400d5a3c", "addr": "0x00000000", "reason": "StoreProhibited",
+ "backtrace": ["0x400d5a3c", "0x400d6b10", "0x400d8e44"], "backtrace_corrupted": false}
+```
+
+| Campo | Significado |
+|---|---|
+| `sha256` | del volcado entero; identifica la falla |
+| `size` | bytes del volcado, hasta 128 KiB |
+| `fw` | la versión que se colgó, si todavía está en uno de los slots; si no, `null` |
+| `elf_sha256` | el comienzo (9 dígitos hex) del sha256 del ELF de esa compilación |
+| `task` | la tarea que estaba corriendo |
+| `pc` | la instrucción donde se colgó |
+| `addr` | opcional: la dirección de memoria que causó la excepción |
+| `reason` | opcional: el mensaje del `abort()` o del `assert`, o el nombre de la excepción (`StoreProhibited`, `Load access fault`...) |
+| `backtrace`, `backtrace_corrupted` | opcionales, solo en los chips Xtensa: hasta 16 direcciones de la pila de llamadas y si la pila estaba dañada |
+
+Después, el volcado en partes de hasta 512 bytes, en base64:
+
+```json
+{"v": 1, "sha256": "9b1c...", "off": 1024, "data": "f0VMRgEBAQAAAAAAAAAAAAQAXgABAAAA..."}
+```
+
+El nodo:
+
+- Manda todo con QoS 1, con hasta 4 mensajes esperando la confirmación del broker al mismo tiempo, así no le ocupa la memoria ni la conexión a la telemetría.
+- Borra la partición recién cuando el broker confirmó (PUBACK) el resumen y todas las partes. Si se corta la conexión o pasan 30 s sin confirmaciones, vuelve a mandar lo que falta. Si se reinicia antes de terminar, empieza otra vez en el arranque siguiente.
+- Si el volcado está dañado (falla la verificación de ESP-IDF), no lo manda: avisa con un `log` de nivel `warning` y borra la partición.
+
+El servidor:
+
+- Acepta las partes en cualquier orden, antes o después del resumen, e ignora las repetidas. Lo que va juntando dura 24 h.
+- Con el resumen genera enseguida una alerta de atención, por ejemplo "occ-a1b2c3 se reinició por una falla: StoreProhibited en la tarea commands (pc 0x400d5a3c).".
+- Cuando llegó todo, arma el volcado y controla el sha256. Si no coincide, lo descarta y genera otra alerta. Si coincide, lo guarda y la página lo muestra en la tarjeta «Fallas» del dispositivo, desde donde se descarga.
+- Ignora un volcado que ya tiene guardado: pasa si el nodo se reconecta antes de recibir las últimas confirmaciones y lo vuelve a mandar.
+
+Para leer un volcado hace falta el ELF de la misma compilación. La página indica si coincide con un firmware subido, comparando `elf_sha256`. Desde la carpeta del proyecto, con ese build:
+
+```sh
+idf.py coredump-info --core occ-a1b2c3-coredump-0.4.0-20261218-153012.bin --core-format raw
+```
 
 ## Actualización de firmware (OTA)
 
@@ -196,4 +247,6 @@ Mientras dura la OTA, los demás comandos responden `failed` ("hay una actualiza
 | Último diagnóstico | `diag:{id}` | hasta el siguiente |
 | Eventos y logs | streams `events:{id}`, `logs:{id}` | últimos 1000 de cada uno |
 | Comandos | `commands:{id}` y `command:{cmd_id}` | últimos 50, durante 30 días, o hasta que alguien borra el historial |
+| Core dumps | `coredumps:{id}` y `coredump:{id}:{sha256}` | últimos 5 de cada dispositivo, o hasta que alguien los borra |
+| Core dumps a medio llegar | `coredump_upload:{id}:{sha256}`, `coredump_parts:{id}:{sha256}` | 24 h |
 | Alertas de toda la flota | stream `alerts` | últimas 1000 |

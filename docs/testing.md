@@ -69,6 +69,24 @@ La nota de demo de cada fase, en [`docs/demo/`](demo/), lista lo que hay que ver
 
 Las pruebas de fallas se registran aquí. Las que faltan (Wi-Fi caído, corte de energía durante una OTA, radar desconectado) son de la fase 8.
 
+### Core dump de una falla
+
+Lo que verifica: que después de colgarse el nodo manda el core dump entero, el servidor lo guarda y se puede leer con el ELF de la misma compilación ([ADR 0006](decisions/0006-core-dump-por-mqtt.md)).
+
+Hace falta la compilación de pruebas (perfil `sdkconfig.esp32-pruebas`), que trae el comando `crash`, y el servidor con la línea `coredump` en la ACL del broker.
+
+1. Subir a la página el `.bin` de esa compilación y guardar el `radar-node.elf` del mismo build.
+2. En la página, en la tarjeta «Fallas», tocar «Provocar falla de prueba». Por la consola del nodo se ve el panic (`StoreProhibited`), el reinicio y, al arrancar, `coredump_found size=...`.
+3. Tiene que aparecer la alerta «se reinició por una falla...», el diagnóstico con `último reinicio: panic` y, cuando llegó todo, el volcado en la tarjeta. En el log del nodo: «core dump de la última falla enviado al servidor».
+4. Descargar el volcado y leerlo:
+
+   ```sh
+   idf.py -B build-esp32 coredump-info --core <archivo>.bin --core-format raw
+   ```
+
+   Tiene que mostrar la tarea `commands` y la pila de llamadas hasta `crash_now` en `commands.c`.
+5. Reiniciar el nodo: no tiene que volver a mandar nada (la partición quedó borrada).
+
 ### Broker detenido 10 minutos
 
 Lo que verifica: que los eventos generados sin broker esperan en la cola del nodo y llegan después, sin que falte ni se repita ninguno ([ADR 0005](decisions/0005-cola-de-eventos.md)).
