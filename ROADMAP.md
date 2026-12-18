@@ -62,11 +62,8 @@ El servidor de la flota va antes que el firmware: se puede construir y mostrar s
 
 **Terminada cuando:** la placa de repuesto arranca solo firmware firmado, un dispositivo dado de baja ya no puede conectarse al broker y el procedimiento está documentado.
 
-## Fase 7 — Nodo con pantalla (opcional)
-- Un ESP32-3248S035C se suscribe por mTLS y muestra el conteo, el mapa de objetivos y el estado de la flota.
-- Mismo flujo de alta y OTA que el nodo radar.
-
-**Terminada cuando:** dos tipos distintos de dispositivo se gestionan desde la misma página.
+## Fase 7 — Nodo con pantalla (descartada)
+Se descartó el 18/12/2026: un ESP32-3248S035C que mostrara el conteo, el mapa de objetivos y el estado de la flota repetía lo que ya muestra la página. La fase 8 conserva su número para que coincida con su milestone.
 
 ## Fase 8 — Robustez y pulido para el portfolio
 - Pruebas de fallas registradas: broker caído, Wi-Fi caído, corte de energía durante una OTA, radar desconectado.
