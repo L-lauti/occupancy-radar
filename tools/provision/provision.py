@@ -2,6 +2,7 @@
 
     python -m tools.provision occ-a1b2c3.zip --ssid MiRed --port COM5
     python -m tools.provision occ-a1b2c3.zip --ssid MiRed            # solo genera el .bin
+    python -m tools.provision occ-d4e5f6.zip --ssid MiRed --port COM3 --chip esp32   # placa de pruebas
 
 Lee el .zip que descarga la página al dar de alta el dispositivo, arma la partición NVS `certs` con
 esp-idf-nvs-partition-gen y la graba con esptool en su offset (sale de partitions.csv). Antes de grabar
@@ -38,7 +39,8 @@ OUT_DIR = Path(__file__).resolve().parent / "out"
 
 PARTITION_NAME = "certs"
 NAMESPACE = "occ"
-CHIP = "esp32c3"
+# El nodo es un ESP32-C3; el ESP32 clásico es la placa de pruebas (sdkconfig.esp32-pruebas del firmware).
+CHIPS = ("esp32c3", "esp32")
 EXPECTED_TYPE = "radar-node"
 PASSWORD_ENV = "OCC_WIFI_PASS"
 
@@ -237,9 +239,9 @@ def generate_bin(run: Runner, csv_path: Path, out_path: Path, size: int) -> None
         raise ProvisionError(f"el generador de NVS no dejó {out_path} con {size} bytes")
 
 
-def read_mac(run: Runner, port: str) -> str:
+def read_mac(run: Runner, port: str, chip: str = CHIPS[0]) -> str:
     result = _run(
-        run, [sys.executable, "-m", "esptool", "--chip", CHIP, "--port", port, "read-mac"], "leer la MAC"
+        run, [sys.executable, "-m", "esptool", "--chip", chip, "--port", port, "read-mac"], "leer la MAC"
     )
     match = MAC_RE.search(result.stdout)
     if match is None:
@@ -247,13 +249,13 @@ def read_mac(run: Runner, port: str) -> str:
     return match.group(1).lower()
 
 
-def flash(run: Runner, port: str, offset: int, bin_path: Path) -> None:
+def flash(run: Runner, port: str, offset: int, bin_path: Path, chip: str = CHIPS[0]) -> None:
     args = [
         sys.executable,
         "-m",
         "esptool",
         "--chip",
-        CHIP,
+        chip,
         "--port",
         port,
         "write-flash",
@@ -272,6 +274,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ssid", required=True, help="red Wi-Fi a la que se conecta el nodo")
     parser.add_argument(
         "--port", help="puerto serie del nodo (COM5, /dev/ttyACM0); sin él solo se genera el .bin"
+    )
+    parser.add_argument(
+        "--chip",
+        choices=CHIPS,
+        default=CHIPS[0],
+        help="chip de la placa (por defecto esp32c3; esp32 es la placa de pruebas)",
     )
     parser.add_argument(
         "--force", action="store_true", help="grabar aunque el id del alta no coincida con la MAC del nodo"
@@ -308,7 +316,7 @@ def main(
             )
 
         if args.port:
-            mac = read_mac(run, args.port)
+            mac = read_mac(run, args.port, args.chip)
             board_id = device_id_from_mac(mac)
             if board_id != bundle.device_id:
                 if not args.force:
@@ -332,14 +340,14 @@ def main(
                 kept = args.out_dir / bin_path.name
                 shutil.copyfile(bin_path, kept)
             if args.port:
-                flash(run, args.port, offset, bin_path)
+                flash(run, args.port, offset, bin_path, args.chip)
                 print(f"listo: {bundle.device_id} aprovisionado en {args.port} (prov_id {prov_id})")
                 print("al arrancar, el nodo se conecta al Wi-Fi y al broker, y apaga el Bluetooth del radar")
             if kept is not None:
                 print(f"partición generada: {kept}")
                 if not args.port:
                     print(
-                        f"para grabarla: python -m esptool --chip {CHIP} --port PUERTO write-flash "
+                        f"para grabarla: python -m esptool --chip {args.chip} --port PUERTO write-flash "
                         f"{hex(offset)} {kept}"
                     )
                 print(

@@ -12,6 +12,9 @@ python -m tools.provision occ-a1b2c3.zip --ssid MiRed --port COM5
 
 # Solo generar el .bin, para grabarlo después
 python -m tools.provision occ-a1b2c3.zip --ssid MiRed
+
+# Placa de pruebas (ESP32 clásico)
+python -m tools.provision occ-d4e5f6.zip --ssid MiRed --port COM3 --chip esp32
 ```
 
 La contraseña del Wi-Fi se pide por teclado. Para usarla en un script se puede pasar en la variable `OCC_WIFI_PASS`; nunca va en la línea de comandos, ni en la de esta herramienta ni en la que arma para esptool. Si la red es abierta se deja vacía.
@@ -21,6 +24,7 @@ La contraseña del Wi-Fi se pide por teclado. Para usarla en un script se puede 
 | `bundle` | El `.zip` del alta. |
 | `--ssid` | Red Wi-Fi del nodo (2,4 GHz; 1 a 32 bytes). |
 | `--port` | Puerto serie del nodo (`COM5`, `/dev/ttyACM0`). Sin él solo se genera el `.bin` en `tools/provision/out/` y se muestra el comando para grabarlo. |
+| `--chip` | Chip de la placa: `esp32c3` (el nodo, por defecto) o `esp32` (la [placa de pruebas](../../docs/design.md#placa-de-pruebas-esp32-sin-radar)). |
 | `--force` | Grabar aunque el id del alta no sea el que sale de la MAC de la placa. |
 | `--keep` | Después de grabar, guardar una copia del `.bin` en `tools/provision/out/`. |
 
