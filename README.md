@@ -2,7 +2,7 @@
 
 Contador de ocupación IoT de código abierto: un radar mmWave HLK-LD2450 de 24 GHz leído por un ESP32-C3, que reporta por MQTT con TLS mutuo a un backend propio en una Raspberry Pi y se gestiona de forma remota como una pequeña flota (aprovisionamiento, diagnóstico, configuración remota y actualizaciones OTA firmadas con rollback).
 
-> **Estado: fase 2 en curso (firmware del nodo real).** El servidor corre en la Raspberry Pi y gestiona nodos virtuales de punta a punta: alta con un certificado por dispositivo, datos en vivo, comandos y actualizaciones de firmware con rollback. El firmware del nodo ya lee el radar, se conecta al servidor por MQTT con TLS mutuo, atiende comandos y se actualiza por OTA con imágenes firmadas y rollback; falta probarlo con la placa, que todavía no llegó. Ver [ROADMAP.md](ROADMAP.md).
+> **Estado: fase 3 (lógica de ocupación).** El servidor corre en la Raspberry Pi y gestiona nodos virtuales de punta a punta: alta con un certificado por dispositivo, datos en vivo, comandos y actualizaciones de firmware con rollback. El firmware del nodo ya lee el radar, se conecta al servidor por MQTT con TLS mutuo, atiende comandos y se actualiza por OTA con imágenes firmadas y rollback; falta probarlo con la placa, que todavía no llegó. El conteo pasa por una lógica de ocupación con tiempos de confirmación y espera, zonas y línea de paso, probada en la PC con escenarios grabados del simulador. Ver [ROADMAP.md](ROADMAP.md).
 
 Es un proyecto de portfolio. El objetivo es mostrar, de punta a punta y con un alcance honesto, prácticas de IoT embebido de nivel producción.
 
@@ -118,6 +118,7 @@ Más detalles en [docs/testing.md](docs/testing.md).
 ## Limitaciones
 
 - El LD2450 sigue como máximo 3 objetivos, así que en ambientes con más de 3 personas el conteo queda por debajo del real.
+- El contador de entradas y salidas por línea de paso es una heurística: depende de que el radar siga a la persona de un lado al otro.
 
 ## Cómo contribuir
 

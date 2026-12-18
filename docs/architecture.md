@@ -16,7 +16,7 @@ Mientras no haya un nodo real conectado, el servidor se desarrolla y se prueba c
 
 ## Firmware del nodo radar
 
-### Hoy (fase 2)
+### Hoy (fase 3)
 
 `firmware/radar-node/main/main.c` imprime un banner de identidad, arranca la tarea del radar y, si la partición `certs` tiene credenciales, el Wi-Fi, el reloj, MQTT, el publicador y los comandos. Después escribe un latido periódico en el log. Consola: el USB-Serial-JTAG integrado, que deja libres las dos UART.
 
@@ -39,17 +39,18 @@ Las claves y los valores del log quedan en inglés a propósito: los leen herram
 ### Tareas
 
 ```
-UART1 --> radar --(último reporte, xQueueOverwrite)--> publisher --> mqtt_link --> broker
-            ^                                             ^
+UART1 --> radar --(cada reporte, cola de 16)--> publisher [occupancy] --> mqtt_link --> broker
+            |  \--(último reporte)--> latido                ^
+            ^                                               |
             +---- pedidos (reiniciar, Bluetooth) ---- commands <-- cmd (callback de esp-mqtt)
 ```
 
-- `radar`: única dueña de la UART1 y del parser del LD2450.
-- `publisher`: `count_changed`, telemetría, diagnóstico y log remoto. Es la única que vacía la cola del log remoto.
+- `radar`: única dueña de la UART1 y del parser del LD2450. Encola cada reporte con la hora en que llegó.
+- `publisher`: pasa cada reporte por la lógica de ocupación (`components/occupancy`, ver [design.md](design.md#lógica-de-ocupación)) y publica sus eventos (`count_changed`, `zone_changed`, `line_crossed`), la telemetría con el conteo y qué objetivos cuenta, el diagnóstico y el log remoto. Es la única que vacía la cola del log remoto.
 - `commands`: ejecuta los comandos que el callback de MQTT validó y encoló, y contesta en `cmd/ack`.
 - El Wi-Fi y MQTT reintentan con backoff desde timers de `esp_timer`, sin tareas propias.
 
-En la fase 3, la lógica de ocupación (`occupancy`) se mete entre `radar` y `publisher`. Watchdog de tareas habilitado; nada bloqueante en los callbacks.
+La lógica de ocupación no es una tarea aparte: es código puro que corre dentro de `publisher`, así que no necesita locks. El `radar_count` del latido es lo que ve el radar en ese momento, sin pasar por la lógica. Watchdog de tareas habilitado; nada bloqueante en los callbacks.
 
 ### Componentes
 

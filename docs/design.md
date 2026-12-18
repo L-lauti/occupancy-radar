@@ -95,9 +95,9 @@ docs/                arquitectura, diseño, mqtt-api, seguridad, tests, requisit
 ## Diseño del firmware
 
 - ESP-IDF v5.5.7, fijado en el CI (`.github/workflows/ci.yml`), en el README y en este archivo; se cambian juntos. C11. Los componentes exponen APIs pequeñas y fáciles de testear.
-- Tareas: `radar` → `occupancy` → `publisher`, más `commands` y la tarea propia de esp-mqtt. Watchdog de tareas habilitado. Nada bloqueante dentro de los callbacks: el de MQTT solo valida el comando y lo encola.
-- La tarea `radar` es la única que toca la UART1 y el parser: lee de a 64 bytes con un timeout de 50 ms, deja el último reporte en una cola de un elemento (`xQueueOverwrite`) que los demás leen sin bloquear, y cuenta tramas válidas e inválidas, bytes descartados y silencios del radar (más de 2 s sin tramas). Al arrancar le pide la versión de firmware; si el radar no contesta, lo avisa en el log con los pines a revisar. Los pedidos de otras tareas (reiniciar el radar, apagar su Bluetooth) le llegan por una cola, así que nunca hay dos tareas escribiendo en la UART.
-- Hasta que llegue el componente `occupancy` (fase 3), la tarea `publisher` cuenta los objetivos que reporta el radar y publica `count_changed` cuando el conteo nuevo se sostiene 300 ms. También manda la telemetría (2 Hz), el diagnóstico (al conectarse y cada 30 s) y los mensajes de log remotos, con un límite de 10 seguidos y uno cada 6 s.
+- Tareas: `radar` → `publisher` (que corre la lógica de `occupancy`), más `commands` y la tarea propia de esp-mqtt. Watchdog de tareas habilitado. Nada bloqueante dentro de los callbacks: el de MQTT solo valida el comando y lo encola.
+- La tarea `radar` es la única que toca la UART1 y el parser: lee de a 64 bytes con un timeout de 50 ms, deja el último reporte en una cola de un elemento (`xQueueOverwrite`) que los demás leen sin bloquear, encola todos los reportes para la lógica de ocupación (16, un segundo y medio; si se llena se pierde el más viejo y se cuenta en `overruns`) y cuenta tramas válidas e inválidas, bytes descartados y silencios del radar (más de 2 s sin tramas). Al arrancar le pide la versión de firmware; si el radar no contesta, lo avisa en el log con los pines a revisar. Los pedidos de otras tareas (reiniciar el radar, apagar su Bluetooth) le llegan por una cola, así que nunca hay dos tareas escribiendo en la UART.
+- La tarea `publisher` saca cada 100 ms los reportes encolados, los pasa por la [lógica de ocupación](#lógica-de-ocupación) con la hora en que llegaron y publica sus eventos (`count_changed`, `zone_changed`, `line_crossed`). También manda la telemetría (2 Hz), el diagnóstico (al conectarse y cada 30 s, junto con los contadores de la lógica en la consola) y los mensajes de log remotos, con un límite de 10 seguidos y uno cada 6 s.
 - `seq` se reserva en NVS de a bloques de 100 para no escribir la flash en cada evento: después de un reinicio salta al bloque siguiente. El servidor solo necesita que crezca.
 - Red: Wi-Fi en modo estación con potencia máxima configurable (por defecto 8,5 dBm, ver [Problemas conocidos](#problemas-conocidos)). El Wi-Fi y la conexión con el broker reintentan con backoff exponencial y jitter (de 1 s a 60 s); MQTT reintenta enseguida cuando vuelve la IP y no lo intenta mientras no haya IP ([ver abajo](#mqtt-espera-la-ip)). El reloj se pone en hora por SNTP; hasta entonces los mensajes salen sin `ts`.
 - Credenciales: el id, el broker, la CA, el certificado, la clave y el Wi-Fi se leen de la partición NVS `certs`, que graba [`tools/provision`](../tools/provision/README.md). Sin credenciales, el nodo sigue leyendo el radar y lo avisa en el log. En el primer arranque de cada aprovisionamiento apaga el Bluetooth del radar.
@@ -121,10 +121,44 @@ docs/                arquitectura, diseño, mqtt-api, seguridad, tests, requisit
 
 ## Lógica de ocupación
 
-- Conteo = objetivos que pasan el filtrado: tiempo mínimo de confirmación, histéresis, filtro de zonas opcional.
-- Se publica un evento cuando cambia el conteo o la ocupación de una zona.
-- Opcional: contador de entradas y salidas por cruce de línea, documentado como heurística.
-- Límite de hardware: el radar sigue como máximo 3 objetivos, así que en ambientes con más de 3 personas el conteo queda por debajo del real. Está aclarado en el README.
+> **Para explicar:** el radar dice qué ve en cada trama; la lógica decide cuántas personas hay. Está en `components/occupancy`, sin dependencias de ESP-IDF, y se prueba en la PC con escenarios grabados del simulador.
+
+**Por qué no alcanza con contar objetivos.** El LD2450 pierde por unas tramas a una persona quieta o tapada por otra, ve reflejos en paredes y muebles de metal, y una trama con un bit cambiado (no tiene checksum) puede traer un objetivo imposible. Si se cuentan los objetivos de cada trama, el conteo parpadea.
+
+**Cómo cuenta**, en cada trama (unas 10 por segundo):
+
+1. **Filtrado.** Se descarta lo que el radar no puede ver (detrás, a más de 6,5 m, fuera de ±65° o a más de 5 m/s) y lo que cae en una zona excluida.
+2. **Seguimiento.** Cada objetivo se asigna a la persona seguida más cercana, si está a menos de 60 cm; la distancia crece 1,5 m por cada segundo que no se la ve, hasta 2,5 m, porque pudo seguir caminando. Primero se asignan las personas ya contadas, así un objetivo nuevo que aparece al lado no les roba la detección.
+3. **Confirmación.** Un objetivo nuevo se cuenta después de verse 1 s, con huecos de hasta 0,5 s. Un fantasma de pocas tramas no llega.
+4. **Espera.** Una persona contada que el radar deja de ver sigue contada 2,5 s, quieta en su último lugar.
+5. **Relevo.** Si un objetivo nuevo se confirma mientras hay una persona contada que no se ve, ocupa su lugar en vez de sumar una más: casi siempre es la misma persona, que el radar volvió a encontrar en otro lado. Sin esto, el conteo sube y vuelve a bajar 2,5 s después.
+6. **Asentamiento.** Un conteo nuevo tiene que sostenerse 300 ms para generar un evento.
+
+La confirmación y la espera se cambian en el menuconfig (`Ocupacion`): más altas, menos parpadeos pero más demora al entrar y al salir. Cada evento sale con la hora en que llegó la trama, no con la hora en que corrió la tarea.
+
+**Zonas y línea de paso** (opcionales, `Ocupacion` → `Zonas y linea de paso` en el menuconfig; hasta 4 zonas y una línea, en mm desde el radar):
+
+- `exclude=x1,y1,x2,y2`: lo que se detecta adentro se ignora. Sirve para un reflejo fijo o un ventilador.
+- `area:nombre=x1,y1,x2,y2`: cuenta cuántas personas contadas hay adentro y manda `zone_changed`. Tiene histéresis: para entrar hay que estar adentro y para salir hay que alejarse 20 cm del borde, así alguien parado en el borde no la hace parpadear.
+- `line=x1,y1,x2,y2`: cuenta entradas y salidas (`line_crossed`). Es una heurística: depende de que el radar siga a la persona de un lado de la línea al otro, con 20 cm de margen a cada lado. Rodear una punta no cuenta, y alguien que el radar pierde justo sobre la línea puede no contarse.
+
+Si el texto tiene un error, el nodo lo avisa en el log y cuenta igual, sin zonas.
+
+**Cómo se prueba.** `tools/sim --truth` graba, junto a las tramas, cuántas personas hay de verdad en cada una, sin contar los reflejos. `tests/host/test_occupancy.c` pasa cuatro escenarios grabados ([`tests/fixtures/occupancy/`](../tests/fixtures/occupancy/README.md)) por la lógica y los compara con esa verdad:
+
+| Escenario | Tramas | Cambios reales | Eventos | Fuera de tiempo | Parpadeos |
+|---|---|---|---|---|---|
+| Sala vacía, tramas dañadas | 300 | 0 | 0 | 0 | 0 |
+| 3 personas quietas, tramas dañadas | 600 | 0 | 1 (0 → 3 a los 1,3 s) | 0 | 0 |
+| 10 minutos de gente que entra y sale; en el 3 % de las tramas el radar deja de ver a alguien hasta 1,5 s | 6000 | 63 | 53 | 37 (0,6 %) | 0 |
+| Reflejo fijo con su zona excluida, tramas dañadas | 3000 | 26 | 21 | 0 | 0 |
+
+- **Fuera de tiempo:** tramas en las que el conteo no coincide con ninguno de los valores reales de los últimos 3 s.
+- **Parpadeo:** el conteo pasa a un valor que nunca fue real en ese rato y vuelve antes de 3 s.
+
+Hay menos eventos que cambios reales porque, cuando alguien sale y otro entra en menos de un segundo, el conteo no llega a moverse. Se probaron otros valores. Con huecos de 1 s en la confirmación, las tramas fuera de tiempo del escenario con gente bajan de 37 a 15, pero un objetivo que aparece y desaparece se confirmaría con pocas detecciones, y habría que exigir un mínimo. Con 3 o 4 s de espera, el conteo tarda más de 3 s en bajar cuando alguien sale. Se dejaron los valores de arriba.
+
+**Límite de hardware:** el radar sigue como máximo 3 objetivos, así que en ambientes con más de 3 personas el conteo queda por debajo del real. Está aclarado en el README.
 
 ## Esquema MQTT
 

@@ -31,6 +31,12 @@ El parser en C (`components/ld2450`) se prueba con tramas armadas en el test: v�
 
 Para generar más datos sin el radar se usa [`tools/sim`](../tools/sim/README.md); para grabar el radar real, [`tools/capture`](../tools/capture/README.md).
 
+## Lógica de ocupación
+
+`components/occupancy` tiene tests de cada regla con personas armadas en el test (confirmación, espera, relevo, zonas, línea de paso, el texto del menuconfig) y además pasa cuatro escenarios grabados del simulador ([`tests/fixtures/occupancy/`](../tests/fixtures/occupancy/README.md)). Cada escenario trae, junto a las tramas, cuántas personas hay de verdad en cada una. El test mide las tramas con el conteo fuera de tiempo y los parpadeos, y falla si hay un parpadeo o si el conteo se sale de tiempo en más del 1 % de las tramas. Los resultados están en [design.md](design.md#lógica-de-ocupación).
+
+Los escenarios se regeneran con el comando que figura en su README, y un test de Python verifica que el simulador los siga produciendo idénticos: si se cambia el simulador, hay que volver a grabarlos.
+
 ## Python
 
 ```sh

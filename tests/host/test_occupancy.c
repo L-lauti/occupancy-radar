@@ -595,7 +595,7 @@ static scenario_t run_scenario(const char *name)
 
     const occupancy_stats_t st = stats();
     printf("%s: %d tramas, %d reportes, %d cambios reales, %d eventos, %d fuera de tiempo, %d parpadeos; "
-           "descartados %u, excluidos %u, nuevos %u, confirmados %u, traspasos %u\n",
+           "descartados %u, excluidos %u, nuevos %u, confirmados %u, relevos %u\n",
            name, s.frames, s.reports, s.truth_changes, s.events, s.mismatches, s.flickers, (unsigned)st.rejected,
            (unsigned)st.excluded, (unsigned)st.tracks_started, (unsigned)st.tracks_confirmed,
            (unsigned)st.handovers);
