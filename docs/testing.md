@@ -93,11 +93,18 @@ Variante con corte de energía: desenchufar el nodo durante el paso 3 y volver a
 | Fecha | Placa | Firmware | Prueba | Resultado |
 |---|---|---|---|---|
 | 18/12/2026 | ESP32-WROOM-32 v1.0 (pruebas) | 0.4.0-esp32.1-cola | Broker detenido 10 min 8 s | OK: 48 eventos (seq 1307 a 1354), 42 esperaron en la cola hasta 631 s, ninguno perdido ni repetido |
-| | ESP32-WROOM-32 v1.0 (pruebas) | | Corte de energía con el broker detenido | pendiente |
+| 18/12/2026 | ESP32-WROOM-32 v1.0 (pruebas) | 0.4.0-esp32.2-cola | Corte de energía de 19 s con el broker detenido 5 min 14 s | OK: 27 eventos (seq 1694 a 1720), 12 recuperados de la flash después del corte, ninguno perdido ni repetido |
 
-Detalles de la prueba del 18/12/2026:
+Detalles de la prueba del broker detenido 10 minutos:
 
 - La placa se actualizó por OTA desde el servidor (28 s) y la primera vez formateó la partición `eventq`, que nunca se había usado.
 - Al volver el broker, el nodo se reconectó a los 13 s y mandó los 42 eventos de la cola. La ingesta se reconectó 16 s después que el nodo (espera hasta 30 s entre intentos): mientras tanto el broker le guardó los eventos, porque su sesión es persistente (`clean_session=False`) y mosquitto guarda las sesiones en disco. La ingesta no descartó ningún repetido: no hizo falta reenviar nada.
 - Después de la prueba: `queue_len` 0, `dropped` 0, sin reinicios y con un mínimo de 124 KB de heap libre.
-- En esa versión, la consola solo mostraba `eventq len=...` con el broker conectado; desde la siguiente, el largo de la cola también se muestra sin broker.
+- En esa versión, la consola solo mostraba `eventq len=...` con el broker conectado; desde la 0.4.0-esp32.2, el largo de la cola también se muestra sin broker.
+
+Detalles de la prueba con corte de energía:
+
+- Antes, la placa se actualizó por OTA a la 0.4.0-esp32.2-cola. Al arrancar recuperó 2 eventos que el broker ya había confirmado pero cuyo `ack` todavía no estaba guardado: los volvió a mandar y la ingesta descartó las dos copias (`duplicate` en su log). Es el caso que cubre el `seq`.
+- Con el broker detenido, la cola llegó a 12 eventos y se desenchufó la placa 19 s. Arrancó con `reset=power_on`, `eventq_open recovered=12` y siguió con el `seq` siguiente (1706), sin saltos.
+- Al volver el broker, el nodo se reconectó a los 25 s y mandó los 21 eventos de la cola. Esta vez la ingesta se reconectó antes que el nodo.
+- Después de la prueba: `queue_len` 0, `dropped` 0 y un mínimo de 129 KB de heap libre. En Redis, los 421 eventos de toda la jornada (seq 1300 a 1720, con dos OTA, dos cortes del broker y el corte de energía) están completos y sin repetidos.
