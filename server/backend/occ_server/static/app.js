@@ -125,6 +125,21 @@ function fmtAgo(ts) {
   return fmtDateTime(ts);
 }
 
+// Eventos del dispositivo: los de la lógica de ocupación con nombre; cualquier otro, por su tipo.
+function eventName(e) {
+  if (e.type === "count_changed") return "Cambio de ocupación";
+  if (e.type === "zone_changed") return "Cambio en una zona";
+  if (e.type === "line_crossed") return e.dir === "in" ? "Entrada" : "Salida";
+  return e.type;
+}
+
+function eventDetail(e) {
+  if (e.type === "count_changed") return `${e.prev} → ${e.count}`;
+  if (e.type === "zone_changed") return `${e.zone}: ${e.prev} → ${e.count}`;
+  if (e.type === "line_crossed") return "por la línea de paso";
+  return "";
+}
+
 function fmtDuration(sec) {
   if (sec === null || sec === undefined) return "–";
   const d = Math.floor(sec / 86400);
@@ -246,6 +261,10 @@ function confirmDialog({ title, text, confirmLabel, danger = false }) {
 }
 
 // --- datos en vivo ----------------------------------------------------------------------------------
+
+// Si la lógica de ocupación del dispositivo cuenta al objetivo como persona. Un firmware viejo no lo
+// dice (null): se lo toma como contado, como antes.
+const isCounted = (t) => t.counted !== false;
 
 // Al abrir la página el buffer está vacío: se arma con los cambios de ocupación que guardó el servidor,
 // para que el gráfico muestre los últimos minutos y no solo lo que llegó desde que se abrió.
@@ -623,7 +642,7 @@ async function deviceView(id) {
     const d = current();
     const tel = d.state === "online" ? d.telemetry : null;
     count.replaceChildren(
-      h("div", { class: "label", text: "Personas detectadas ahora" }),
+      h("div", { class: "label", text: "Personas ahora" }),
       h("div", { class: "big", text: tel ? String(tel.count) : "–" }),
       h("div", { class: "note", text: tel ? `actualizado ${fmtAgo(tel.rx)}` : "sin datos en vivo" }),
     );
@@ -632,9 +651,10 @@ async function deviceView(id) {
     const list = tel ? tel.targets : [];
     targets.replaceChildren(list.length
       ? h("table", {},
-        h("thead", {}, h("tr", {}, ["#", "x", "y", "Distancia", "Velocidad"].map((t, i) => h("th", { class: i ? "num" : null, text: t })))),
-        h("tbody", {}, list.map((t, i) => h("tr", {},
+        h("thead", {}, h("tr", {}, ["#", "Se cuenta", "x", "y", "Distancia", "Velocidad"].map((t, i) => h("th", { class: i > 1 ? "num" : null, text: t })))),
+        h("tbody", {}, list.map((t, i) => h("tr", { class: isCounted(t) ? null : "muted" },
           h("td", { text: String(i + 1) }),
+          h("td", { text: t.counted === null || t.counted === undefined ? "–" : t.counted ? "sí" : "no" }),
           h("td", { class: "num", text: fmtMeters(t.x) }),
           h("td", { class: "num", text: fmtMeters(t.y) }),
           h("td", { class: "num", text: fmtMeters(Math.hypot(t.x || 0, t.y || 0)) }),
@@ -735,8 +755,8 @@ async function deviceView(id) {
         h("tbody", {}, list.map((e) => h("tr", {},
           h("td", { class: "muted", text: fmtTime(e.ts || e.rx) }),
           h("td", { class: "num mono", text: String(e.seq) }),
-          h("td", { text: e.type === "count_changed" ? "Cambio de ocupación" : e.type }),
-          h("td", { text: e.type === "count_changed" ? `${e.prev} → ${e.count}` : "" }),
+          h("td", { text: eventName(e) }),
+          h("td", { text: eventDetail(e) }),
         ))))
       : h("p", { class: "muted", text: "Sin eventos." }));
   }
@@ -768,6 +788,7 @@ async function deviceView(id) {
         h("div", { class: "card order-1" },
           h("header", {}, h("h2", { text: "Campo del radar" }), h("span", { class: "muted", text: "vista desde arriba · LD2450: ±60°, hasta 6 m" })),
           radar.node,
+          h("p", { class: "muted radar-note", text: "Un círculo hueco es algo que el radar ve pero no se cuenta: un reflejo, una zona excluida o alguien que recién aparece." }),
           h("details", { class: "table-view", open: true }, h("summary", { text: "Objetivos como tabla" }), targets)),
         h("div", { class: "card fill order-4" }, h("h2", { text: "Logs" }), logs)),
       h("div", { class: "detail-col" },
@@ -871,7 +892,8 @@ function radarChart() {
     const t = best.t;
     tip.replaceChildren(
       h("strong", { text: `${fmtMeters(Math.hypot(t.x || 0, t.y || 0))} del radar` }),
-      h("div", { class: "muted", text: `Persona ${best.i + 1} · x ${fmtMeters(t.x)}, y ${fmtMeters(t.y)}` }),
+      h("div", { class: "muted", text: `${isCounted(t) ? "Persona" : "Objetivo"} ${best.i + 1} · x ${fmtMeters(t.x)}, y ${fmtMeters(t.y)}` }),
+      isCounted(t) ? null : h("div", { class: "muted", text: "no se cuenta como persona" }),
       h("div", { class: "muted", text: t.speed === null ? "" : `velocidad ${t.speed} cm/s` }));
     const box = svg.getBoundingClientRect();
     const k = box.width / W;
@@ -894,12 +916,13 @@ function radarChart() {
       return { t, i, sx, sy };
     });
     marks.replaceChildren(...points.flatMap((p) => [
-      s("circle", { class: "dot", cx: p.sx, cy: p.sy, r: 6 }),
+      s("circle", { class: isCounted(p.t) ? "dot" : "dot ghost", cx: p.sx, cy: p.sy, r: 6 }),
       s("text", { class: "dot-label", x: p.sx + 10, y: p.sy + 4, text: String(p.i + 1) }),
     ]));
+    const counted = points.filter((p) => isCounted(p.t)).length;
     svg.setAttribute("aria-label", points.length
-      ? `Radar: ${points.length} persona(s) detectada(s). Detalle en la tabla de objetivos.`
-      : "Radar: sin personas detectadas.");
+      ? `Radar: ${points.length} objetivo(s), ${counted} contado(s) como persona. Detalle en la tabla de objetivos.`
+      : "Radar: sin objetivos a la vista.");
     showTip();
   }
 

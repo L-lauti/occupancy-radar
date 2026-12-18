@@ -171,8 +171,20 @@ async def test_telemetry_is_kept_as_latest_value(r: FakeAsyncRedis) -> None:
     await _send(r, "telemetry", {"v": 1, "ts": NOW, "count": 1, "targets": [target]})
     data = json.loads(await r.get("telemetry:occ-a1b2c3"))
     assert data["count"] == 1
-    assert data["targets"] == [{"x": -120, "y": 1500, "speed": 30, "res": 360}]
+    assert data["targets"] == [{"x": -120, "y": 1500, "speed": 30, "res": 360, "counted": None}]
     assert 0 < await r.ttl("telemetry:occ-a1b2c3") <= ingest.TELEMETRY_TTL
+
+
+async def test_telemetry_keeps_which_targets_are_counted(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    person = {"x": 0, "y": 1000, "speed": 0, "res": 360, "counted": True}
+    ghost = {"x": 1500, "y": 4200, "speed": 0, "res": 360, "counted": False}
+    odd = {"x": 0, "y": 2000, "speed": 0, "res": 360, "counted": 1}
+    # El conteo lo decide el dispositivo: puede ser menor que los objetivos a la vista.
+    await _send(r, "telemetry", {"v": 1, "ts": NOW, "count": 1, "targets": [person, ghost, odd]})
+    data = json.loads(await r.get("telemetry:occ-a1b2c3"))
+    assert data["count"] == 1
+    assert [t["counted"] for t in data["targets"]] == [True, False, None]
 
 
 async def test_events_are_deduplicated_by_seq(r: FakeAsyncRedis) -> None:
@@ -185,6 +197,17 @@ async def test_events_are_deduplicated_by_seq(r: FakeAsyncRedis) -> None:
     events = await store.stream_tail(r, "events:occ-a1b2c3")
     assert [e["seq"] for e in events] == [8, 7]
     assert "v" not in events[0] and events[0]["rx"] == NOW
+
+
+async def test_zone_and_line_events_keep_their_fields(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    zone = {"v": 1, "ts": NOW, "seq": 1, "type": "zone_changed", "zone": "escritorio", "count": 1, "prev": 0}
+    line = {"v": 1, "ts": NOW, "seq": 2, "type": "line_crossed", "dir": "in"}
+    assert await _send(r, "events", zone) == "event"
+    assert await _send(r, "events", line) == "event"
+    events = await store.stream_tail(r, "events:occ-a1b2c3")
+    assert events[0]["type"] == "line_crossed" and events[0]["dir"] == "in"
+    assert events[1]["zone"] == "escritorio" and (events[1]["prev"], events[1]["count"]) == (0, 1)
 
 
 async def test_temperature_alert_has_hysteresis(r: FakeAsyncRedis) -> None:
