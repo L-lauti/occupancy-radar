@@ -75,6 +75,10 @@ target_include_directories(mqtt_msg_host PUBLIC "${COMPONENTS_DIR}/mqtt_link/inc
 target_link_libraries(mqtt_msg_host PUBLIC cjson_host)
 target_compile_options(mqtt_msg_host PRIVATE ${OCC_STRICT_WARNINGS})
 
+add_library(ota_check_host STATIC "${COMPONENTS_DIR}/ota/ota_check.c")
+target_include_directories(ota_check_host PUBLIC "${COMPONENTS_DIR}/ota/include")
+target_compile_options(ota_check_host PRIVATE ${OCC_STRICT_WARNINGS})
+
 # --- Tests -----------------------------------------------------------------
 
 enable_testing()
@@ -92,3 +96,4 @@ occ_add_test(test_device_id devcfg_host)
 occ_add_test(test_ld2450 ld2450_host)
 target_compile_definitions(test_ld2450 PRIVATE LD2450_FIXTURES_DIR="${CMAKE_CURRENT_LIST_DIR}/../fixtures/ld2450")
 occ_add_test(test_mqtt_msg mqtt_msg_host)
+occ_add_test(test_ota_check ota_check_host)

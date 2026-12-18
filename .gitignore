@@ -1,6 +1,6 @@
 # ---------------------------------------------------------------------------
 # Secretos. Nunca commitear ninguno de estos (ver CONTRIBUTING.md).
-# Los generan localmente tools/pki y tools/provision.
+# Los generan localmente el servidor (al dar de alta), tools/provision y tools/firmware.
 # ---------------------------------------------------------------------------
 *.pem
 *.key

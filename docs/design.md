@@ -81,11 +81,11 @@ components/          componentes ESP-IDF compartidos
   event_queue/       cola de eventos persistente en LittleFS
   net/               Wi-Fi, reconexión con backoff, aprovisionamiento
   mqtt_link/         cliente esp-mqtt, TLS, LWT, esquema de topics
-  ota/               OTA por HTTPS, verificación del manifiesto, autotest para el rollback
+  ota/               OTA por HTTPS, control del encabezado, sha256 y firma, autotest para el rollback
   diag/              recolección de diagnóstico
   devcfg/            identidad del dispositivo, configuración en NVS, configuración remota con versión
 server/              docker-compose.yml, mosquitto/, backend/ (ingest y api), pi/
-tools/               virtual_device/, provision/, sim/, capture/, faults/
+tools/               virtual_device/, provision/, firmware/, sim/, capture/, faults/
 tests/               tests unitarios en la PC y tests de integración
 docs/                arquitectura, diseño, mqtt-api, seguridad, tests, requisitos, decisions/ (ADRs)
 ```
@@ -99,7 +99,7 @@ docs/                arquitectura, diseño, mqtt-api, seguridad, tests, requisit
 - `seq` se reserva en NVS de a bloques de 100 para no escribir la flash en cada evento: después de un reinicio salta al bloque siguiente. El servidor solo necesita que crezca.
 - Red: Wi-Fi en modo estación con potencia máxima configurable (por defecto 8,5 dBm, ver [Problemas conocidos](#problemas-conocidos)). El Wi-Fi y la conexión con el broker reintentan con backoff exponencial y jitter (de 1 s a 60 s); MQTT reintenta enseguida cuando vuelve la IP. El reloj se pone en hora por SNTP; hasta entonces los mensajes salen sin `ts`.
 - Credenciales: el id, el broker, la CA, el certificado, la clave y el Wi-Fi se leen de la partición NVS `certs`, que graba [`tools/provision`](../tools/provision/README.md). Sin credenciales, el nodo sigue leyendo el radar y lo avisa en el log. En el primer arranque de cada aprovisionamiento apaga el Bluetooth del radar.
-- Comandos: `reboot` guarda el id del comando en NVS, publica `status` offline con motivo `reboot` y confirma `done` después de reconectarse; `identify` hace parpadear el LED (GPIO8, configurable); `radar_reset` reinicia el radar por la UART.
+- Comandos: `reboot` guarda el id del comando en NVS, publica `status` offline con motivo `reboot` y confirma `done` después de reconectarse; `identify` hace parpadear el LED (GPIO8, configurable); `radar_reset` reinicia el radar por la UART; `ota` actualiza el firmware (ver [OTA](#ota)). Mientras dura una OTA, los demás comandos responden `failed`.
 - Identidad del dispositivo: `device_id = "occ-" + últimos 3 bytes de la MAC, en hexadecimal`.
 - Tabla de particiones para 4 MB: nvs, otadata, phy_init, ota_0, ota_1, una partición NVS dedicada a los certificados y una partición LittleFS para la cola de eventos. Tamaños y justificación en el [ADR 0002](decisions/0002-flash-partition-layout.md).
 
@@ -138,16 +138,28 @@ Los payloads son JSON con `v` (versión del esquema), `ts` y `seq` cuando corres
 
 - TLS mutuo con un certificado por dispositivo, firmado por la CA del servidor al darlo de alta ([ADR 0003](decisions/0003-alta-de-dispositivos-con-certificado.md)). Las ACL del broker atan el CN de cada certificado a sus propios topics.
 - Los certificados viven en una partición NVS dedicada (cifrada en la fase 6).
-- OTA por HTTPS contra la CA local, con imágenes de la app firmadas y verificadas antes de arrancar (primero `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`; Secure Boot V2 completo + cifrado de flash en la fase 6, en una placa de repuesto).
+- OTA por HTTPS contra la CA local, con imágenes de la app firmadas (RSA-3072) y verificadas antes de instalarlas. Por ahora sin secure boot por hardware: `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`, sin eFuses ([ADR 0004](decisions/0004-firma-de-imagenes-sin-efuses.md)). Secure Boot V2 completo y cifrado de la flash llegan en la fase 6, en una placa de repuesto.
 - Las claves de firma nunca salen de la máquina del dueño del proyecto y nunca entran al repositorio ni al CI.
 
 ## OTA
 
-1. El servidor publica un comando `ota` con un manifiesto: versión, URL, SHA-256.
-2. El dispositivo descarga con `esp_https_ota`, verifica y reinicia en el otro slot.
-3. Autotest: Wi-Fi conectado, broker conectado y tramas válidas del radar dentro de N segundos.
-4. Si pasa, la app se marca como válida. Si falla, rollback (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`).
-5. El resultado se reporta en `cmd/ack`.
+El contrato (comando, respuestas y textos) está en [mqtt-api.md](mqtt-api.md#actualización-de-firmware-ota). En el firmware:
+
+1. El comando `ota` trae versión, URL, sha256 y tamaño. Antes de aceptarlo, el nodo controla que la versión sea distinta de la suya, que la URL sea `https://`, que el sha256 tenga 64 dígitos hexadecimales y que el tamaño entre en el slot libre. Guarda el id del comando, la versión pedida y la actual en la NVS (namespace `ota`) y responde `accepted`.
+2. Una tarea aparte descarga con `esp_http_client`, verificando el certificado del servidor con la misma CA que usa para el broker. Lee primero los 112 bytes del encabezado y controla que la imagen sea una app para el ESP32-C3, del proyecto `radar-node` y de la versión pedida. Solo entonces llama a `esp_ota_begin()`, que borra el slot.
+3. Escribe con `esp_ota_write()`, calcula el sha256 de lo que llega y responde `in_progress` de a 10 % (de 10 a 90).
+4. Al final compara el sha256 con el del comando y llama a `esp_ota_end()`, que valida la imagen y verifica su firma con la clave de la app que está corriendo ([ADR 0004](decisions/0004-firma-de-imagenes-sin-efuses.md)). Si algo falla, responde `failed` con el motivo, borra lo guardado y sigue con la versión actual.
+5. Elige el slot nuevo para arrancar, responde `in_progress` 100, publica `status` offline con motivo `ota` y reinicia.
+6. La versión nueva arranca a prueba (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). Una tarea revisa cada segundo, durante un tiempo máximo, que haya Wi-Fi, broker y una cantidad de tramas válidas del radar. El tiempo y la cantidad se configuran en Kconfig, menú *Autotest de la OTA*: por defecto 120 s y 20 tramas, y con 0 tramas no se exige el radar, para una placa sin radar.
+7. Si pasa, marca la versión como válida y responde `done`. Si no pasa, guarda qué faltó, avisa con un `in_progress` si hay broker y le pide al bootloader que vuelva a la versión anterior. Si la versión nueva se cuelga o se reinicia antes de terminar el autotest, el bootloader también vuelve atrás solo.
+8. Al arrancar, `ota_boot()` compara lo guardado en la NVS con la versión que corre y con la última partición inválida, y arma la respuesta: `done`, "no pasó la autoverificación", "no arrancó bien" o "no quedó instalada" (por ejemplo, si se cortó la luz durante la descarga). La manda apenas se conecta al broker, y recién ahí borra lo guardado.
+
+Se usa `esp_http_client` con `esp_ota_ops` en lugar de `esp_https_ota`. Con la API avanzada de `esp_https_ota` se podría hacer casi lo mismo, pero así el bucle queda a la vista y la descarga entera entra en unas 130 líneas: se controla el encabezado antes de borrar el slot, se calcula el sha256 contra el del comando y cada error tiene un texto claro para la página. Las decisiones que se pueden probar sin la placa (controles del pedido y del encabezado, pasos del avance, respuesta después de arrancar) están en `ota_check.c`, con tests en la PC.
+
+Riesgos que hay que medir en la placa:
+
+- Durante la descarga hay dos sesiones TLS abiertas a la vez, la de MQTT y la de HTTPS. Si falta memoria, la opción es `CONFIG_MBEDTLS_DYNAMIC_BUFFER`, que achica los buffers de mbedTLS a cambio de más trabajo para el heap.
+- La verificación del nombre del servidor cuando la URL usa una IP: el certificado de la Pi tiene que traer esa IP entre sus nombres (`SERVER_HOSTS`, igual que para el broker).
 
 ## Backend (Raspberry Pi)
 
@@ -163,6 +175,7 @@ Los payloads son JSON con `v` (versión del esquema), `ts` y `seq` cuando corres
 
 - `tools/virtual_device`: nodo radar simulado que cumple el contrato MQTT, para desarrollar y probar el servidor sin hardware.
 - `tools/provision`: grabar en la partición NVS `certs` el `.zip` que genera el alta y los datos del Wi-Fi; verifica antes que el id del alta sea el de la placa.
+- `tools/firmware`: crear la clave de firma fuera del repositorio, firmar y verificar la imagen del build y grabar la primera app firmada en una placa nueva.
 - `tools/sim`: generador de tramas del LD2450 con escenarios (de 0 a 3 personas caminando, objetivos fantasma, ruido, tramas corruptas y truncadas). Escribe en un puerto serie (UART de la Pi o adaptador USB-UART) o en un archivo.
 - `tools/capture`: grabar tramas reales para reproducirlas en los tests.
 - `tools/faults`: detener el broker, cortar la red y una lista de verificación para el corte de energía durante una OTA.
@@ -191,3 +204,5 @@ Los payloads son JSON con `v` (versión del esquema), `ts` y `seq` cuando corres
 ## Compilar y flashear
 
 ESP-IDF v5.5.7 corre de forma nativa en Windows (instalado con el ESP-IDF Installation Manager, EIM), Linux y macOS. En Windows se compila y se flashea por el puerto COM de la placa (USB-Serial-JTAG); no hace falta WSL ni usbipd. El CI compila en Linux dentro del contenedor `espressif/idf:v5.5.7`.
+
+El build sale sin firmar. Para que una placa acepte OTA, la primera grabación se hace con la imagen firmada (`python -m tools.firmware flash`) y no con `idf.py flash` ([ADR 0004](decisions/0004-firma-de-imagenes-sin-efuses.md)).

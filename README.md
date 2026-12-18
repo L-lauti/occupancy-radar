@@ -2,7 +2,7 @@
 
 Contador de ocupación IoT de código abierto: un radar mmWave HLK-LD2450 de 24 GHz leído por un ESP32-C3, que reporta por MQTT con TLS mutuo a un backend propio en una Raspberry Pi y se gestiona de forma remota como una pequeña flota (aprovisionamiento, diagnóstico, configuración remota y actualizaciones OTA firmadas con rollback).
 
-> **Estado: fase 2 en curso (firmware del nodo real).** El servidor corre en la Raspberry Pi y gestiona nodos virtuales de punta a punta: alta con un certificado por dispositivo, datos en vivo, comandos y actualizaciones de firmware con rollback. El firmware del nodo ya lee el radar, se conecta al servidor por MQTT con TLS mutuo y atiende comandos; falta probarlo con la placa, que todavía no llegó, y la OTA del firmware. Ver [ROADMAP.md](ROADMAP.md).
+> **Estado: fase 2 en curso (firmware del nodo real).** El servidor corre en la Raspberry Pi y gestiona nodos virtuales de punta a punta: alta con un certificado por dispositivo, datos en vivo, comandos y actualizaciones de firmware con rollback. El firmware del nodo ya lee el radar, se conecta al servidor por MQTT con TLS mutuo, atiende comandos y se actualiza por OTA con imágenes firmadas y rollback; falta probarlo con la placa, que todavía no llegó. Ver [ROADMAP.md](ROADMAP.md).
 
 Es un proyecto de portfolio. El objetivo es mostrar, de punta a punta y con un alcance honesto, prácticas de IoT embebido de nivel producción.
 
@@ -68,6 +68,16 @@ I (...) radar-node: alive uptime_s=10 heap_free=... heap_min_free=... radar_coun
 ```
 
 El valor de `reset` es el motivo del último reinicio y depende de cómo se reinició la placa. El formato del log está explicado en [docs/architecture.md](docs/architecture.md).
+
+Las OTA solo aceptan imágenes firmadas con la clave del proyecto, y la placa compara contra la clave de la app que tiene grabada. Por eso, para que una placa nueva acepte OTA, la primera grabación se hace con la imagen firmada y no con `idf.py flash` ([ADR 0004](docs/decisions/0004-firma-de-imagenes-sin-efuses.md), [`tools/firmware`](tools/firmware/README.md)):
+
+```sh
+python -m tools.firmware keygen                 # una sola vez; la clave queda fuera del repositorio
+python -m tools.firmware sign                   # firma build/radar-node.bin y muestra su sha256
+python -m tools.firmware flash --port <PUERTO>  # bootloader, particiones y la app firmada
+```
+
+Después, cada versión nueva se firma con `sign` y se sube en la página, en Firmware.
 
 ### Servidor y dispositivo virtual
 

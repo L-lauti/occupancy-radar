@@ -147,14 +147,21 @@ Antes de mandarlo, el servidor comprueba que el proyecto de la imagen coincida c
 
 El dispositivo:
 
-1. Responde `accepted`.
-2. Descarga la imagen por HTTPS, verificando el certificado del servidor contra `ca.crt`. La URL no pide sesión: el nombre del archivo es su sha256 y la imagen no tiene secretos.
-3. La escribe en el slot OTA que no está usando y va informando el avance con `in_progress`.
-4. Comprueba el tamaño, el sha256 y el proyecto. Si algo no coincide, responde `failed` y sigue con la versión actual.
-5. Publica `status` offline con `reason: "ota"` y reinicia en el slot nuevo.
-6. Se autoverifica: Wi-Fi, broker y tramas válidas del radar. Si pasa, marca la versión como válida y responde `done` ("versión 0.3.0 funcionando"). Si no pasa, el bootloader vuelve a la versión anterior y el dispositivo responde `failed` ("la versión 0.3.0 no pasó la autoverificación; volvió a la 0.2.0").
+1. Controla el pedido: la versión tiene que ser distinta de la suya, la URL `https://`, el sha256 de 64 dígitos hexadecimales y el tamaño tiene que entrar en el slot libre. Si no, responde `failed` ("el nodo ya tiene esa versión", "la imagen no entra en el slot OTA"). También responde `failed` si ya hay otra OTA en curso o si la versión actual todavía se está autoverificando.
+2. Responde `accepted` ("descargando 0.3.0").
+3. Descarga la imagen por HTTPS, verificando el certificado del servidor contra `ca.crt`. La URL no pide sesión: el nombre del archivo es su sha256 y la imagen no tiene secretos.
+4. Antes de borrar el slot, lee el encabezado y controla que sea una app para su chip, de su proyecto y de la versión pedida. Si no, responde `failed` ("la imagen trae la versión 0.2.9 y se pidió la 0.3.0") y no toca nada.
+5. La escribe en el slot OTA que no está usando y responde `in_progress` de a 10 % (de 10 a 90).
+6. Comprueba el tamaño, el sha256 y la firma de la imagen. La firma tiene que ser de la misma clave que firmó la versión que está corriendo ([ADR 0004](decisions/0004-firma-de-imagenes-sin-efuses.md)). Si algo no coincide, responde `failed` ("la imagen no es válida o no está firmada con la clave del proyecto") y sigue con la versión actual.
+7. Responde `in_progress` con `progress` 100 ("imagen verificada, reiniciando"), publica `status` offline con `reason: "ota"` y reinicia en el slot nuevo.
+8. Se autoverifica: Wi-Fi, broker y tramas válidas del radar, con un tiempo máximo. Si pasa, marca la versión como válida y responde `done` ("versión 0.3.0 funcionando"). Si no pasa, avisa con un `in_progress` ("no pasó la autoverificación (sin tramas del radar); volviendo a la 0.2.0"), el bootloader vuelve a la versión anterior y, ya con esa versión, responde `failed` ("la versión 0.3.0 no pasó la autoverificación (sin tramas del radar); volvió a la 0.2.0").
 
-El dispositivo guarda el comando pendiente entre reinicios para poder responder después de arrancar. La firma de las imágenes se hace en la PC del dueño del proyecto; el servidor solo las guarda y las distribuye.
+Otros finales posibles, todos con `failed`:
+
+- La versión nueva se colgó o se reinició antes de terminar el autotest y el bootloader volvió solo: "la versión 0.3.0 no arrancó bien; volvió a la 0.2.0".
+- Se cortó la luz durante la descarga: "la versión 0.3.0 no quedó instalada; sigue la 0.2.0".
+
+Mientras dura la OTA, los demás comandos responden `failed` ("hay una actualización en curso"). El dispositivo guarda el comando pendiente entre reinicios para poder responder después de arrancar. La firma de las imágenes se hace en la PC del dueño del proyecto con [`tools/firmware`](../tools/firmware/README.md); el servidor solo las guarda y las distribuye.
 
 ## Qué guarda el servidor
 

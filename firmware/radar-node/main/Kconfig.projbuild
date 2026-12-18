@@ -47,6 +47,27 @@ menu "radar-node"
             En el Super Mini el LED estaría conectado entre 3V3 y el pin, así que prende con 0.
             Falta confirmarlo con la placa.
 
+    menu "Autotest de la OTA"
+
+        config RADAR_NODE_OTA_SELFTEST_TIMEOUT_S
+            int "Tiempo para pasar el autotest (segundos)"
+            range 30 900
+            default 120
+            help
+                Una versión nueva arranca a prueba. Si en este tiempo no consiguió Wi-Fi, broker y
+                tramas del radar, el nodo vuelve a la versión anterior. Tiene que alcanzar para que
+                el Wi-Fi y el TLS conecten con una red lenta.
+
+        config RADAR_NODE_OTA_SELFTEST_RADAR_FRAMES
+            int "Tramas válidas del radar que pide el autotest"
+            range 0 1000
+            default 20
+            help
+                El LD2450 manda unas 10 tramas por segundo, así que 20 son un par de segundos. Con 0
+                el autotest no mira el radar (sirve para probar la OTA en una placa sin radar).
+
+    endmenu
+
     menu "Radar LD2450"
 
         config RADAR_NODE_LD2450_RX_GPIO

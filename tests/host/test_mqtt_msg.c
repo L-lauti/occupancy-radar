@@ -1,3 +1,4 @@
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -299,6 +300,69 @@ static void test_parse_cmd_rejects_values_that_do_not_fit(void)
     TEST_ASSERT_EQUAL_INT(MQTT_MSG_CMD_NO_CMD, parse_cmd(text, &cmd));
 }
 
+/* --- Argumentos de ota ----------------------------------------------------- */
+
+#define SHA "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+static bool parse_ota(const char *json, mqtt_msg_ota_args_t *args)
+{
+    return mqtt_msg_parse_ota_args(json, strlen(json), args);
+}
+
+static void test_parse_ota_args(void)
+{
+    mqtt_msg_ota_args_t args;
+    TEST_ASSERT_TRUE(parse_ota("{\"v\":1,\"id\":\"c1\",\"cmd\":\"ota\",\"args\":{\"version\":\"0.3.0\","
+                               "\"url\":\"https://pi.local:8443/fw/" SHA ".bin\",\"sha256\":\"" SHA "\","
+                               "\"size\":1048576}}",
+                               &args));
+    TEST_ASSERT_EQUAL_STRING("0.3.0", args.version);
+    TEST_ASSERT_EQUAL_STRING("https://pi.local:8443/fw/" SHA ".bin", args.url);
+    TEST_ASSERT_EQUAL_STRING(SHA, args.sha256);
+    TEST_ASSERT_EQUAL_UINT32(1048576U, args.size);
+}
+
+static void test_parse_ota_args_size_limits(void)
+{
+    mqtt_msg_ota_args_t args;
+    TEST_ASSERT_TRUE(parse_ota("{\"args\":{\"version\":\"1\",\"url\":\"u\",\"sha256\":\"s\",\"size\":4294967295}}",
+                               &args));
+    TEST_ASSERT_EQUAL_UINT32(4294967295U, args.size);
+    TEST_ASSERT_FALSE(parse_ota("{\"args\":{\"version\":\"1\",\"url\":\"u\",\"sha256\":\"s\",\"size\":4294967296}}",
+                                &args));
+    TEST_ASSERT_FALSE(parse_ota("{\"args\":{\"version\":\"1\",\"url\":\"u\",\"sha256\":\"s\",\"size\":0}}", &args));
+    TEST_ASSERT_FALSE(parse_ota("{\"args\":{\"version\":\"1\",\"url\":\"u\",\"sha256\":\"s\",\"size\":-5}}", &args));
+    TEST_ASSERT_FALSE(parse_ota("{\"args\":{\"version\":\"1\",\"url\":\"u\",\"sha256\":\"s\",\"size\":10.5}}", &args));
+    TEST_ASSERT_FALSE(parse_ota("{\"args\":{\"version\":\"1\",\"url\":\"u\",\"sha256\":\"s\",\"size\":\"10\"}}", &args));
+    /* Si falla no deja nada a medias. */
+    TEST_ASSERT_EQUAL_STRING("", args.version);
+    TEST_ASSERT_EQUAL_UINT32(0U, args.size);
+}
+
+static void test_parse_ota_args_missing_or_too_long(void)
+{
+    mqtt_msg_ota_args_t args;
+    TEST_ASSERT_FALSE(parse_ota("{\"v\":1,\"id\":\"c1\",\"cmd\":\"ota\"}", &args));
+    TEST_ASSERT_FALSE(parse_ota("{\"args\":[]}", &args));
+    TEST_ASSERT_FALSE(parse_ota("{\"args\":{\"url\":\"u\",\"sha256\":\"s\",\"size\":1}}", &args));
+    TEST_ASSERT_FALSE(parse_ota("{\"args\":{\"version\":\"\",\"url\":\"u\",\"sha256\":\"s\",\"size\":1}}", &args));
+    TEST_ASSERT_FALSE(parse_ota("{\"args\":{\"version\":1,\"url\":\"u\",\"sha256\":\"s\",\"size\":1}}", &args));
+    TEST_ASSERT_FALSE(parse_ota("{\"args\":{\"version\":\"1\",\"url\":\"u\",\"sha256\":\"s\"}}", &args));
+    TEST_ASSERT_FALSE(parse_ota("{\"args\":", &args));
+    TEST_ASSERT_FALSE(mqtt_msg_parse_ota_args(NULL, 0, &args));
+    TEST_ASSERT_FALSE(mqtt_msg_parse_ota_args("{}", 2, NULL));
+
+    /* La versión entra justo con 31 caracteres; con 32 ya no. */
+    char json[512];
+    snprintf(json, sizeof(json), "{\"args\":{\"version\":\"%031d\",\"url\":\"u\",\"sha256\":\"s\",\"size\":1}}", 0);
+    TEST_ASSERT_TRUE(parse_ota(json, &args));
+    snprintf(json, sizeof(json), "{\"args\":{\"version\":\"%032d\",\"url\":\"u\",\"sha256\":\"s\",\"size\":1}}", 0);
+    TEST_ASSERT_FALSE(parse_ota(json, &args));
+    /* Un sha256 de 65 caracteres no entra. */
+    snprintf(json, sizeof(json), "{\"args\":{\"version\":\"1\",\"url\":\"u\",\"sha256\":\"%s0\",\"size\":1}}", SHA);
+    TEST_ASSERT_FALSE(parse_ota(json, &args));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -317,5 +381,8 @@ int main(void)
     RUN_TEST(test_parse_cmd_without_nul_terminator);
     RUN_TEST(test_parse_cmd_errors);
     RUN_TEST(test_parse_cmd_rejects_values_that_do_not_fit);
+    RUN_TEST(test_parse_ota_args);
+    RUN_TEST(test_parse_ota_args_size_limits);
+    RUN_TEST(test_parse_ota_args_missing_or_too_long);
     return UNITY_END();
 }
