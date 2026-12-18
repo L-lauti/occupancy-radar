@@ -10,7 +10,7 @@ Herramientas en Python para correr en la PC (Python 3.11 o superior). Las depend
 | [`capture/`](capture/README.md) | Grabar tramas reales del radar para reproducirlas en los tests | 2 | lista |
 | [`provision/`](provision/README.md) | Grabar en la partición NVS `certs` el `.zip` del alta y la red Wi-Fi; en el primer arranque el nodo apaga el Bluetooth del radar | 2 | lista |
 | [`firmware/`](firmware/README.md) | Crear la clave de firma, firmar la imagen del build y grabar la primera app firmada en una placa nueva | 2 | lista |
-| `faults/` | Inyección de fallas: detener el broker, cortar la red | 8 | planificada |
+| [`faults/`](faults/README.md) | Revisar en Redis que, después de una falla, no falte ni se repita ningún evento. Más adelante: detener el broker y cortar la red solos | 4, 8 | revisión de eventos lista |
 
 La CA y los certificados de los dispositivos no los genera una herramienta en la PC: los emite el servidor al dar de alta cada dispositivo ([ADR 0003](../docs/decisions/0003-alta-de-dispositivos-con-certificado.md)).
 
