@@ -93,8 +93,13 @@ docs/                arquitectura, diseño, mqtt-api, seguridad, tests, requisit
 ## Diseño del firmware
 
 - ESP-IDF v5.5.7, fijado en el CI (`.github/workflows/ci.yml`), en el README y en este archivo; se cambian juntos. C11. Los componentes exponen APIs pequeñas y fáciles de testear.
-- Tareas: `radar` → `occupancy` → `publisher`. Watchdog de tareas habilitado. Nada bloqueante dentro de los callbacks.
-- La tarea `radar` es la única que toca la UART1 y el parser: lee de a 64 bytes con un timeout de 50 ms, deja el último reporte en una cola de un elemento (`xQueueOverwrite`) que los demás leen sin bloquear, y cuenta tramas válidas e inválidas, bytes descartados y silencios del radar (más de 2 s sin tramas). Al arrancar le pide la versión de firmware; si el radar no contesta, lo avisa en el log con los pines a revisar.
+- Tareas: `radar` → `occupancy` → `publisher`, más `commands` y la tarea propia de esp-mqtt. Watchdog de tareas habilitado. Nada bloqueante dentro de los callbacks: el de MQTT solo valida el comando y lo encola.
+- La tarea `radar` es la única que toca la UART1 y el parser: lee de a 64 bytes con un timeout de 50 ms, deja el último reporte en una cola de un elemento (`xQueueOverwrite`) que los demás leen sin bloquear, y cuenta tramas válidas e inválidas, bytes descartados y silencios del radar (más de 2 s sin tramas). Al arrancar le pide la versión de firmware; si el radar no contesta, lo avisa en el log con los pines a revisar. Los pedidos de otras tareas (reiniciar el radar, apagar su Bluetooth) le llegan por una cola, así que nunca hay dos tareas escribiendo en la UART.
+- Hasta que llegue el componente `occupancy` (fase 3), la tarea `publisher` cuenta los objetivos que reporta el radar y publica `count_changed` cuando el conteo nuevo se sostiene 300 ms. También manda la telemetría (2 Hz), el diagnóstico (al conectarse y cada 30 s) y los mensajes de log remotos, con un límite de 10 seguidos y uno cada 6 s.
+- `seq` se reserva en NVS de a bloques de 100 para no escribir la flash en cada evento: después de un reinicio salta al bloque siguiente. El servidor solo necesita que crezca.
+- Red: Wi-Fi en modo estación con potencia máxima configurable (por defecto 8,5 dBm, ver [Problemas conocidos](#problemas-conocidos)). El Wi-Fi y la conexión con el broker reintentan con backoff exponencial y jitter (de 1 s a 60 s); MQTT reintenta enseguida cuando vuelve la IP. El reloj se pone en hora por SNTP; hasta entonces los mensajes salen sin `ts`.
+- Credenciales: el id, el broker, la CA, el certificado, la clave y el Wi-Fi se leen de la partición NVS `certs`, que graba [`tools/provision`](../tools/provision/README.md). Sin credenciales, el nodo sigue leyendo el radar y lo avisa en el log. En el primer arranque de cada aprovisionamiento apaga el Bluetooth del radar.
+- Comandos: `reboot` guarda el id del comando en NVS, publica `status` offline con motivo `reboot` y confirma `done` después de reconectarse; `identify` hace parpadear el LED (GPIO8, configurable); `radar_reset` reinicia el radar por la UART.
 - Identidad del dispositivo: `device_id = "occ-" + últimos 3 bytes de la MAC, en hexadecimal`.
 - Tabla de particiones para 4 MB: nvs, otadata, phy_init, ota_0, ota_1, una partición NVS dedicada a los certificados y una partición LittleFS para la cola de eventos. Tamaños y justificación en el [ADR 0002](decisions/0002-flash-partition-layout.md).
 
@@ -157,7 +162,7 @@ Los payloads son JSON con `v` (versión del esquema), `ts` y `seq` cuando corres
 ## Herramientas (Python)
 
 - `tools/virtual_device`: nodo radar simulado que cumple el contrato MQTT, para desarrollar y probar el servidor sin hardware.
-- `tools/provision`: grabar en la partición NVS de certificados el `.zip` que genera el alta y desactivar el Bluetooth del radar.
+- `tools/provision`: grabar en la partición NVS `certs` el `.zip` que genera el alta y los datos del Wi-Fi; verifica antes que el id del alta sea el de la placa.
 - `tools/sim`: generador de tramas del LD2450 con escenarios (de 0 a 3 personas caminando, objetivos fantasma, ruido, tramas corruptas y truncadas). Escribe en un puerto serie (UART de la Pi o adaptador USB-UART) o en un archivo.
 - `tools/capture`: grabar tramas reales para reproducirlas en los tests.
 - `tools/faults`: detener el broker, cortar la red y una lista de verificación para el corte de energía durante una OTA.

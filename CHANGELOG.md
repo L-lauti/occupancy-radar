@@ -24,8 +24,15 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 - El firmware lee el LD2450 por la UART1 (pines y baudios configurables en Kconfig), consulta su versión de firmware al arrancar y suma al latido el conteo, las tramas por segundo, las tramas inválidas y los silencios del radar.
 - `tools/sim`: generador de tramas del LD2450 con escenarios (vacío, personas caminando, personas quietas, reflejo fantasma) y tramas dañadas, hacia un archivo o un puerto serie, que contesta los comandos como el radar.
 - `tools/capture`: graba las tramas del radar real con un resumen en `.json` para usarlas en los tests.
+- Firmware conectado al servidor: Wi-Fi con potencia máxima configurable y reconexión con backoff y jitter, MQTT con TLS mutuo y testamento, `status` online con los comandos que acepta, telemetría a 2 Hz, eventos `count_changed` con `seq` persistente, diagnóstico cada 30 s y log remoto con límite de mensajes.
+- Comandos en el firmware: `reboot` (confirma después de reconectarse), `identify` con el LED de la placa y `radar_reset`.
+- Hora por SNTP; los mensajes salen sin `ts` hasta que el reloj está en hora.
+- En el primer arranque después de aprovisionar, el nodo apaga el Bluetooth del radar.
+- `tools/provision`: arma la partición NVS `certs` con el `.zip` del alta y el Wi-Fi, verifica que el id sea el de la placa y la graba con esptool.
+- Tests en la PC del backoff y de los payloads MQTT (con cJSON).
 
 ### Cambiado
 
 - El dispositivo virtual dice "cierre inválido" en lugar de "checksum inválido": las tramas del LD2450 no tienen checksum.
+- El dispositivo virtual informa el arranque en frío como `power_on`, igual que el firmware y el contrato.
 - El roadmap pone el servidor de la flota antes que el firmware y suma una fase para AWS IoT Core.
