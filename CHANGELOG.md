@@ -39,4 +39,5 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 
 - El dispositivo virtual dice "cierre inválido" en lugar de "checksum inválido": las tramas del LD2450 no tienen checksum.
 - El dispositivo virtual informa el arranque en frío como `power_on`, igual que el firmware y el contrato.
+- El nodo no intenta conectarse al broker mientras el Wi-Fi no tiene IP: el log ya no se llena de `Host is unreachable` al arrancar ni cuando se cae el Wi-Fi.
 - El roadmap pone el servidor de la flota antes que el firmware y suma una fase para AWS IoT Core.

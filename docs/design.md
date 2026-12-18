@@ -97,11 +97,25 @@ docs/                arquitectura, diseño, mqtt-api, seguridad, tests, requisit
 - La tarea `radar` es la única que toca la UART1 y el parser: lee de a 64 bytes con un timeout de 50 ms, deja el último reporte en una cola de un elemento (`xQueueOverwrite`) que los demás leen sin bloquear, y cuenta tramas válidas e inválidas, bytes descartados y silencios del radar (más de 2 s sin tramas). Al arrancar le pide la versión de firmware; si el radar no contesta, lo avisa en el log con los pines a revisar. Los pedidos de otras tareas (reiniciar el radar, apagar su Bluetooth) le llegan por una cola, así que nunca hay dos tareas escribiendo en la UART.
 - Hasta que llegue el componente `occupancy` (fase 3), la tarea `publisher` cuenta los objetivos que reporta el radar y publica `count_changed` cuando el conteo nuevo se sostiene 300 ms. También manda la telemetría (2 Hz), el diagnóstico (al conectarse y cada 30 s) y los mensajes de log remotos, con un límite de 10 seguidos y uno cada 6 s.
 - `seq` se reserva en NVS de a bloques de 100 para no escribir la flash en cada evento: después de un reinicio salta al bloque siguiente. El servidor solo necesita que crezca.
-- Red: Wi-Fi en modo estación con potencia máxima configurable (por defecto 8,5 dBm, ver [Problemas conocidos](#problemas-conocidos)). El Wi-Fi y la conexión con el broker reintentan con backoff exponencial y jitter (de 1 s a 60 s); MQTT reintenta enseguida cuando vuelve la IP. El reloj se pone en hora por SNTP; hasta entonces los mensajes salen sin `ts`.
+- Red: Wi-Fi en modo estación con potencia máxima configurable (por defecto 8,5 dBm, ver [Problemas conocidos](#problemas-conocidos)). El Wi-Fi y la conexión con el broker reintentan con backoff exponencial y jitter (de 1 s a 60 s); MQTT reintenta enseguida cuando vuelve la IP y no lo intenta mientras no haya IP ([ver abajo](#mqtt-espera-la-ip)). El reloj se pone en hora por SNTP; hasta entonces los mensajes salen sin `ts`.
 - Credenciales: el id, el broker, la CA, el certificado, la clave y el Wi-Fi se leen de la partición NVS `certs`, que graba [`tools/provision`](../tools/provision/README.md). Sin credenciales, el nodo sigue leyendo el radar y lo avisa en el log. En el primer arranque de cada aprovisionamiento apaga el Bluetooth del radar.
 - Comandos: `reboot` guarda el id del comando en NVS, publica `status` offline con motivo `reboot` y confirma `done` después de reconectarse; `identify` hace parpadear el LED (GPIO8, configurable); `radar_reset` reinicia el radar por la UART; `ota` actualiza el firmware (ver [OTA](#ota)). Mientras dura una OTA, los demás comandos responden `failed`.
 - Identidad del dispositivo: `device_id = "occ-" + últimos 3 bytes de la MAC, en hexadecimal`.
 - Tabla de particiones para 4 MB: nvs, otadata, phy_init, ota_0, ota_1, una partición NVS dedicada a los certificados y una partición LittleFS para la cola de eventos. Tamaños y justificación en el [ADR 0002](decisions/0002-flash-partition-layout.md).
+
+### MQTT espera la IP
+
+> **Para explicar:** el nodo no intenta conectarse al broker hasta que el Wi-Fi tiene IP. Se encontró probando la placa de pruebas.
+
+**Qué pasaba.** Al arrancar, el Wi-Fi tarda unos segundos en conectarse y conseguir IP, pero el cliente MQTT arrancaba enseguida. Sin IP no hay ruta hacia el broker, así que cada intento fallaba con `Host is unreachable`, y el backoff lo repetía tres o cuatro veces hasta que llegaba la IP. Se conectaba igual, pero el log quedaba lleno de errores que no eran problemas reales. Lo mismo pasaba cada vez que se caía el Wi-Fi.
+
+**Qué cambió** (`components/mqtt_link/mqtt_link.c`):
+
+1. `mqtt_link_start()` prepara el cliente, pero solo lo arranca si ya hay IP. Si no, el log dice `wait_ip=1` y lo arranca el evento de IP (`IP_EVENT_STA_GOT_IP`) cuando llega.
+2. Si se corta la conexión y no hay IP, no se programan reintentos (`mqtt_wait_ip` en el log). Cuando vuelve la IP, se reconecta en el momento.
+3. Con IP, todo sigue igual: si el broker no contesta, se reintenta con backoff y jitter.
+
+**Por qué importa.** Ahora un error de conexión en el log siempre es un problema real: el broker caído, un certificado mal o un firewall. Además, el nodo no gasta intentos de TLS, que piden memoria, cuando ya se sabe que van a fallar. Un detalle: el arranque puede venir de dos lados a la vez (el arranque del firmware y el evento de IP), así que un flag atómico (`start_once()`) asegura que el cliente arranque una sola vez.
 
 ## Lógica de ocupación
 
