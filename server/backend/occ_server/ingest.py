@@ -4,6 +4,12 @@
 
 La sesión con el broker es persistente (clean_session=False): si la ingesta se reinicia, el broker le
 guarda los eventos y las respuestas a comandos (QoS 1) y se los entrega al volver.
+
+El testamento (LWT) avisa cuando se corta la conexión de un dispositivo, pero no alcanza: si se
+reinicia el broker (por ejemplo, porque se apagó la Pi) mientras un dispositivo estaba conectado y ese
+dispositivo no vuelve, nadie publica el testamento y el broker sigue guardando el `status` online
+retenido. Por eso un retenido no cuenta como señal de vida, y una vigilancia da por desconectado al
+dispositivo que no manda nada en `store.STALE_AFTER` segundos.
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ TOPIC_RE = re.compile(r"^occ/v1/([a-z0-9][a-z0-9-]{2,31})/(status|telemetry|even
 
 TELEMETRY_TTL = 30
 UNKNOWN_ALERT_EVERY = 600
+WATCH_EVERY = 10.0
 # Umbrales de alerta con histéresis, para que un valor que oscila en el borde no genere una alerta
 # por mensaje.
 TEMP_HIGH, TEMP_OK = 75.0, 70.0
@@ -42,7 +49,10 @@ OFFLINE_REASONS = {
     "ota": "se reinicia para actualizarse",
     "shutdown": "se apagó",
     "conn_lost": "se cortó la conexión sin aviso",
+    "timeout": "dejó de responder (no manda nada hace más de un minuto y medio)",
 }
+# El motivo que pone la vigilancia del servidor; no lo manda el dispositivo.
+SILENT_REASON = "timeout"
 # Reinicios que pidió alguien desde la página: se registran como información, no como alerta.
 PLANNED_OFFLINE = ("reboot", "ota")
 # Cómo se nombra cada comando en los mensajes ("no pudo ...").
@@ -71,8 +81,45 @@ def _int(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-async def handle(r: store.Redis, topic: str, payload: bytes, now: float) -> str:
-    """Procesa un mensaje y devuelve qué se hizo con él (para los logs y los tests)."""
+class Liveness:
+    """Cuándo llegó el último mensaje en vivo de cada dispositivo, en el reloj monotónico del proceso.
+
+    No usa la hora del sistema: la Pi no tiene reloj propio, y al arrancar la hora salta cuando llega
+    la de internet. De un dispositivo del que no se supo nada desde `restart()` se cuenta el silencio
+    desde ese momento, así que cada dispositivo tiene `STALE_AFTER` segundos para hablar después de
+    que la ingesta se conecta al broker.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._since = clock()
+        self._heard: dict[str, float] = {}
+
+    def restart(self) -> None:
+        self._since = self._clock()
+        self._heard.clear()
+
+    def heard(self, device_id: str) -> None:
+        self._heard[device_id] = self._clock()
+
+    def silent_for(self, device_id: str) -> float:
+        return self._clock() - self._heard.get(device_id, self._since)
+
+
+async def handle(
+    r: store.Redis,
+    topic: str,
+    payload: bytes,
+    now: float,
+    *,
+    retained: bool = False,
+    liveness: Liveness | None = None,
+) -> str:
+    """Procesa un mensaje y devuelve qué se hizo con él (para los logs y los tests).
+
+    `retained` es el flag del mensaje: el broker lo pone en los retenidos que entrega al suscribirse,
+    que son lo último que publicó el dispositivo y no prueban que siga conectado.
+    """
     match = TOPIC_RE.match(topic)
     if not match:
         return "ignored:topic"
@@ -95,8 +142,50 @@ async def handle(r: store.Redis, topic: str, payload: bytes, now: float) -> str:
                 now,
             )
         return "ignored:unknown"
-    await r.hset(f"device:{device_id}", "last_seen", now)
+    key = f"device:{device_id}"
+    if retained:
+        # Solo sirve para arrancar con algo si todavía no se sabe nada del dispositivo. Lo demás lo
+        # traen los mensajes en vivo: la sesión persistente guarda los que llegan mientras la
+        # ingesta no está.
+        if kind != "status" or await r.hget(key, "state") != "new":
+            return "ignored:retained"
+        return await HANDLERS[kind](r, device_id, msg, now)
+    if liveness is not None:
+        liveness.heard(device_id)
+    await r.hset(key, "last_seen", now)
+    if kind != "status":
+        await _revive(r, device_id, now)
     return await HANDLERS[kind](r, device_id, msg, now)
+
+
+async def _revive(r: store.Redis, device_id: str, now: float) -> None:
+    """Si la vigilancia lo había dado por desconectado y vuelve a hablar sin haberse reconectado (la
+    conexión siguió abierta), vuelve a estar en línea. Solo deshace lo que hizo la vigilancia: después
+    de un `offline` del propio dispositivo, el `online` lo manda él al reconectarse."""
+    key = f"device:{device_id}"
+    state, reason = await r.hmget(key, ["state", "reason"])
+    if state != "offline" or reason != SILENT_REASON:
+        return
+    await r.hset(key, mapping={"state": "online", "status_at": now, "reason": ""})
+    await store.add_alert(r, device_id, "info", f"{device_id} volvió a responder.", now)
+    await store.publish_live(r, "status", device_id, await store.get_device(r, device_id))
+
+
+async def expire_silent(r: store.Redis, liveness: Liveness, now: float) -> list[str]:
+    """Da por desconectados a los dispositivos en línea que no mandan nada hace más de STALE_AFTER."""
+    expired = []
+    for device_id in sorted(await r.smembers("devices")):
+        if liveness.silent_for(device_id) <= store.STALE_AFTER:
+            continue
+        key = f"device:{device_id}"
+        if await r.hget(key, "state") != "online":
+            continue
+        await r.hset(key, mapping={"state": "offline", "status_at": now, "reason": SILENT_REASON})
+        text = OFFLINE_REASONS[SILENT_REASON]
+        await store.add_alert(r, device_id, "warning", f"{device_id} se desconectó: {text}.", now)
+        await store.publish_live(r, "status", device_id, await store.get_device(r, device_id))
+        expired.append(device_id)
+    return expired
 
 
 async def _status(r: store.Redis, device_id: str, msg: dict[str, Any], now: float) -> str:
@@ -282,27 +371,58 @@ def _payload_bytes(payload: Any) -> bytes:
     return str(payload).encode()
 
 
+async def _watch(r: store.Redis, liveness: Liveness, lock: asyncio.Lock) -> None:
+    while True:
+        await asyncio.sleep(WATCH_EVERY)
+        try:
+            async with lock:
+                expired = await expire_silent(r, liveness, time.time())
+        except Exception:
+            log.exception("Error en la vigilancia de los dispositivos")
+            continue
+        for device_id in expired:
+            log.warning("%s no manda nada hace más de %.0f s: desconectado", device_id, store.STALE_AFTER)
+
+
 async def run(settings: config.Settings) -> None:
     r = aioredis.from_url(settings.redis_url, decode_responses=True)
+    liveness = Liveness()
+    # La vigilancia y los mensajes se turnan para no pisarse el estado de un mismo dispositivo.
+    lock = asyncio.Lock()
     backoff = 1
     while True:
         try:
             async with mqtt.client(settings, "ingest", clean_session=False, keepalive=30) as client:
                 log.info("Conectado al broker %s:%d", settings.mqtt_host, settings.mqtt_port)
                 backoff = 1
-                for kind in SUBSCRIPTIONS:
-                    await client.subscribe(mqtt.topic("+", kind), qos=1)
-                async for message in client.messages:
-                    topic = str(message.topic)
-                    try:
-                        result = await handle(r, topic, _payload_bytes(message.payload), time.time())
-                    except RedisConnectionError:
-                        raise
-                    except Exception:
-                        log.exception("Error al procesar un mensaje de %s", topic)
-                        continue
-                    if result.startswith("ignored") or result == "duplicate":
-                        log.info("%s: %s", topic, result)
+                # Sin broker no llega nada de nadie: la vigilancia corre solo con conexión y, al
+                # volver, les da a todos el plazo entero para hablar.
+                liveness.restart()
+                watch = asyncio.create_task(_watch(r, liveness, lock))
+                try:
+                    for kind in SUBSCRIPTIONS:
+                        await client.subscribe(mqtt.topic("+", kind), qos=1)
+                    async for message in client.messages:
+                        topic = str(message.topic)
+                        try:
+                            async with lock:
+                                result = await handle(
+                                    r,
+                                    topic,
+                                    _payload_bytes(message.payload),
+                                    time.time(),
+                                    retained=bool(message.retain),
+                                    liveness=liveness,
+                                )
+                        except RedisConnectionError:
+                            raise
+                        except Exception:
+                            log.exception("Error al procesar un mensaje de %s", topic)
+                            continue
+                        if result.startswith("ignored") or result == "duplicate":
+                            log.info("%s: %s", topic, result)
+                finally:
+                    watch.cancel()
         except aiomqtt.MqttError as exc:
             log.warning("Sin conexión con el broker (%s). Reintento en %d s.", exc, backoff)
             await asyncio.sleep(backoff)

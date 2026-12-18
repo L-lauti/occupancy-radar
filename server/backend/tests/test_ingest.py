@@ -66,7 +66,7 @@ async def test_status_tracks_connection_and_alerts_on_changes(r: FakeAsyncRedis)
     dev = await store.get_device(r, "occ-a1b2c3")
     assert dev is not None
     assert (dev["state"], dev["fw"], dev["cmds"]) == ("online", "0.1.0", ["reboot"])
-    await _send(r, "status", _online())  # retenido repetido: sin alerta nueva
+    await _send(r, "status", _online())  # online repetido: sin alerta nueva
     await _send(r, "status", {"v": 1, "state": "offline"})
     await _send(r, "status", _online())
     await _send(r, "status", {"v": 1, "state": "offline", "reason": "conn_lost"})
@@ -91,6 +91,78 @@ async def test_status_with_other_type_raises_alert(r: FakeAsyncRedis) -> None:
     await _register(r)
     await _send(r, "status", _online(type="otro-sensor"))
     assert any("otro-sensor" in a for a in await _alerts(r))
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.t = 1000.0
+
+    def __call__(self) -> float:
+        return self.t
+
+
+async def _state(r: FakeAsyncRedis, device_id: str = "occ-a1b2c3") -> tuple[str, str]:
+    state, reason = await r.hmget(f"device:{device_id}", ["state", "reason"])
+    return state, reason
+
+
+async def test_retained_status_only_fills_a_new_device(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    online = json.dumps(_online()).encode()
+    topic = "occ/v1/occ-a1b2c3/status"
+    # Recién dado de alta: el retenido es lo único que hay. No cuenta como señal de vida.
+    assert await ingest.handle(r, topic, online, NOW, retained=True) == "status:online"
+    assert await r.hget("device:occ-a1b2c3", "last_seen") is None
+    await _send(r, "status", {"v": 1, "state": "offline", "reason": "conn_lost"})
+    # El broker se reinició y repite un online viejo: no lo vuelve a poner en línea.
+    assert await ingest.handle(r, topic, online, NOW + 60, retained=True) == "ignored:retained"
+    assert await _state(r) == ("offline", "conn_lost")
+    assert len(await _alerts(r)) == 2
+
+
+async def test_silent_device_goes_offline_and_comes_back(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    clock = FakeClock()
+    liveness = ingest.Liveness(clock)
+    status = json.dumps(_online()).encode()
+    await ingest.handle(r, "occ/v1/occ-a1b2c3/status", status, NOW, liveness=liveness)
+    clock.t += store.STALE_AFTER
+    assert await ingest.expire_silent(r, liveness, NOW) == []
+    clock.t += 1
+    assert await ingest.expire_silent(r, liveness, NOW) == ["occ-a1b2c3"]
+    assert await _state(r) == ("offline", "timeout")
+    assert await ingest.expire_silent(r, liveness, NOW) == []  # una sola alerta
+    # Sigue conectado y vuelve a mandar diag: vuelve a estar en línea.
+    diag = json.dumps({"v": 1, "fw": "0.1.0", "uptime_s": 500}).encode()
+    assert await ingest.handle(r, "occ/v1/occ-a1b2c3/diag", diag, NOW, liveness=liveness) == "diag"
+    assert await _state(r) == ("online", "")
+    assert (await _alert_levels(r))[1:] == [
+        (
+            "warning",
+            "occ-a1b2c3 se desconectó: dejó de responder (no manda nada hace más de un minuto y medio).",
+        ),
+        ("info", "occ-a1b2c3 volvió a responder."),
+    ]
+
+
+async def test_watchdog_gives_time_after_start_and_ignores_offline(r: FakeAsyncRedis) -> None:
+    await _register(r)
+    await _register(r, "occ-d4e5f6")
+    await r.hset("device:occ-a1b2c3", "state", "online")  # quedó así antes de apagar la Pi
+    await r.hset("device:occ-d4e5f6", mapping={"state": "offline", "reason": "reboot"})
+    clock = FakeClock()
+    liveness = ingest.Liveness(clock)
+    clock.t += store.STALE_AFTER
+    assert await ingest.expire_silent(r, liveness, NOW) == []
+    liveness.restart()  # se reconectó al broker: el plazo vuelve a empezar
+    clock.t += store.STALE_AFTER
+    assert await ingest.expire_silent(r, liveness, NOW) == []
+    clock.t += 1
+    assert await ingest.expire_silent(r, liveness, NOW) == ["occ-a1b2c3"]
+    # Un mensaje suelto después de su propio offline no lo pone en línea: eso lo hace su status.
+    log = json.dumps({"v": 1, "level": "info", "msg": "reiniciando"}).encode()
+    await ingest.handle(r, "occ/v1/occ-d4e5f6/log", log, NOW, liveness=liveness)
+    assert await _state(r, "occ-d4e5f6") == ("offline", "reboot")
 
 
 async def test_telemetry_is_kept_as_latest_value(r: FakeAsyncRedis) -> None:

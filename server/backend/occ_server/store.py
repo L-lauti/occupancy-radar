@@ -31,6 +31,11 @@ STREAM_MAX = 1000
 SEEN_MAX = 5000
 COMMANDS_KEPT = 50
 COMMAND_TTL = 30 * 86400
+COMMAND_FINAL = ("done", "failed")
+COMMAND_ACTIVE_FOR = 600.0
+# Un dispositivo en línea manda `diag` cada 30 s. Si pasa este tiempo sin que mande nada, se lo da
+# por desconectado aunque el testamento no haya llegado (ver ingest.expire_silent).
+STALE_AFTER = 90.0
 
 
 def _loads(raw: str | None) -> Any:
@@ -77,6 +82,12 @@ async def get_device(r: Redis, device_id: str) -> dict[str, Any] | None:
     dev["telemetry"] = _loads(await r.get(f"telemetry:{device_id}"))
     dev["diag"] = _loads(await r.get(f"diag:{device_id}"))
     return dev
+
+
+def is_responsive(dev: dict[str, Any], now: float) -> bool:
+    """En línea y con noticias recientes. `last_seen` solo lo mueven los mensajes en vivo, no los
+    retenidos que el broker repite al reconectarse."""
+    return dev.get("state") == "online" and now - float(dev.get("last_seen", 0)) <= STALE_AFTER
 
 
 async def list_devices(r: Redis) -> list[dict[str, Any]]:
@@ -155,6 +166,39 @@ async def list_commands(r: Redis, device_id: str) -> list[dict[str, Any]]:
         return []
     raws = await r.mget([f"command:{i}" for i in ids])
     return [json.loads(raw) for raw in raws if raw]
+
+
+def command_in_progress(rec: dict[str, Any], now: float) -> bool:
+    """Sin respuesta final y con novedades hace poco. Una OTA pasa hasta unos 3 minutos sin responder
+    (reinicio y autotest); un comando que no contesta en COMMAND_ACTIVE_FOR ya no va a contestar."""
+    return rec["status"] not in COMMAND_FINAL and now - float(rec["updated_at"]) < COMMAND_ACTIVE_FOR
+
+
+async def clear_commands(r: Redis, device_id: str, now: float) -> tuple[int, list[dict[str, Any]]]:
+    """Borra el historial de comandos de un dispositivo, salvo los que siguen en curso: la respuesta de
+    un comando borrado se descarta, y se perdería, por ejemplo, el resultado de una OTA.
+
+    Devuelve cuántos se borraron y los que quedan, del más nuevo al más viejo.
+    """
+    key = f"commands:{device_id}"
+    ids = await r.lrange(key, 0, -1)
+    raws = await r.mget([f"command:{i}" for i in ids]) if ids else []
+    kept_ids: list[str] = []
+    kept: list[dict[str, Any]] = []
+    deleted = 0
+    for cmd_id, raw in zip(ids, raws, strict=True):
+        rec = _loads(raw)
+        if rec is not None and command_in_progress(rec, now):
+            kept_ids.append(cmd_id)
+            kept.append(rec)
+        elif rec is not None:
+            deleted += 1
+    async with r.pipeline(transaction=True) as pipe:
+        pipe.delete(key, *(f"command:{i}" for i in ids if i not in kept_ids))
+        if kept_ids:
+            pipe.rpush(key, *kept_ids)
+        await pipe.execute()
+    return deleted, kept
 
 
 # --- firmware -----------------------------------------------------------------------------------
