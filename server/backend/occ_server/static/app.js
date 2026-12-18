@@ -771,7 +771,7 @@ async function deviceView(id) {
       ? h("div", {}, list.map((c) => crashItem(c)),
         h("p", { class: "muted crash-help" },
           "Para leer un volcado hace falta el ELF de la misma compilación: ",
-          h("code", { text: "idf.py coredump-info --core <archivo> --core-format raw" }), "."))
+          h("code", { text: "idf.py coredump-info --core <archivo>" }), "."))
       : h("p", { class: "muted", text: "Sin fallas registradas." }));
   }
 

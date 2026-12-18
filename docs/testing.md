@@ -81,7 +81,7 @@ Hace falta la compilación de pruebas (perfil `sdkconfig.esp32-pruebas`), que tr
 4. Descargar el volcado y leerlo:
 
    ```sh
-   idf.py -B build-esp32 coredump-info --core <archivo>.bin --core-format raw
+   idf.py -B build-esp32 coredump-info --core <archivo>.bin
    ```
 
    Tiene que mostrar la tarea `commands` y la pila de llamadas hasta `crash_now` en `commands.c`.

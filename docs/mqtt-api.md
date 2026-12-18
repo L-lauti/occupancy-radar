@@ -207,7 +207,7 @@ El servidor:
 Para leer un volcado hace falta el ELF de la misma compilación. La página indica si coincide con un firmware subido, comparando `elf_sha256`. Desde la carpeta del proyecto, con ese build:
 
 ```sh
-idf.py coredump-info --core occ-a1b2c3-coredump-0.4.0-20261218-153012.bin --core-format raw
+idf.py coredump-info --core occ-a1b2c3-coredump-0.4.0-20261218-153012.bin
 ```
 
 ## Actualización de firmware (OTA)
