@@ -396,6 +396,7 @@ static void publisher_task(void *arg)
     occupancy_result_t result = {0};
     int64_t last_telemetry = 0;
     int64_t last_diag = 0;
+    int64_t last_stats = 0;
     int64_t last_save = 0;
     uint32_t connects_seen = 0;
     const int64_t telemetry_us = (int64_t)CONFIG_RADAR_NODE_TELEMETRY_PERIOD_MS * 1000;
@@ -438,9 +439,14 @@ static void publisher_task(void *arg)
                 connects_seen = connects;
                 last_diag = now;
                 publish_diag();
-                log_occupancy_stats();
-                log_queue_stats();
+                last_stats = 0;
             }
+        }
+        /* Los contadores van a la consola también sin broker: es cuando interesa ver crecer la cola. */
+        if (last_stats == 0 || now - last_stats >= diag_us) {
+            last_stats = now;
+            log_occupancy_stats();
+            log_queue_stats();
         }
         rlog_flush();
     }
