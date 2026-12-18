@@ -98,7 +98,7 @@ Hasta 3 objetivos, el límite del LD2450. `x` (lateral) e `y` (hacia adelante) e
 | `reset_reason` | motivo del último reinicio (`power_on`, `sw`, `panic`, `task_wdt`, `brownout`...) | |
 | `rssi` | señal del Wi-Fi, dBm | |
 | `heap_min` | heap libre mínimo desde el arranque, bytes | por debajo de 20 000; se normaliza en 30 000 |
-| `temp_c` | temperatura interna del chip, °C | desde 75; se normaliza en 70 |
+| `temp_c` | temperatura interna del chip, °C; `null` si no se pudo leer o el chip no tiene sensor | desde 75; se normaliza en 70 |
 | `queue_len` | eventos esperando en la cola persistente | |
 | `dropped` | eventos descartados porque se llenó la cola, contador desde el arranque | cada vez que aumenta |
 

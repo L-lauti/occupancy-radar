@@ -2,7 +2,6 @@
 
 #include <inttypes.h>
 
-#include "driver/temperature_sensor.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -10,6 +9,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs.h"
+#include "soc/soc_caps.h"
+
+#if SOC_TEMP_SENSOR_SUPPORTED
+#include "driver/temperature_sensor.h"
+#endif
 #include "sdkconfig.h"
 
 #include "mqtt_link.h"
@@ -46,7 +50,9 @@ static nvs_handle_t s_nvs;
 static uint32_t s_seq;
 static uint32_t s_seq_reserved;
 static uint32_t s_dropped;
+#if SOC_TEMP_SENSOR_SUPPORTED
 static temperature_sensor_handle_t s_tsens;
+#endif
 
 static void seq_reserve(void)
 {
@@ -86,13 +92,26 @@ static uint32_t seq_next(void)
     return s_seq++;
 }
 
+/* El ESP32 clásico (la placa de pruebas) no tiene sensor de temperatura: ahí `diag` manda null. */
 static void temp_init(void)
 {
+#if SOC_TEMP_SENSOR_SUPPORTED
     const temperature_sensor_config_t config = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
     if (temperature_sensor_install(&config, &s_tsens) != ESP_OK || temperature_sensor_enable(s_tsens) != ESP_OK) {
         ESP_LOGW(TAG, "tsens_init_failed");
         s_tsens = NULL;
     }
+#endif
+}
+
+static bool temp_read(float *celsius)
+{
+#if SOC_TEMP_SENSOR_SUPPORTED
+    return s_tsens != NULL && temperature_sensor_get_celsius(s_tsens, celsius) == ESP_OK;
+#else
+    (void)celsius;
+    return false;
+#endif
 }
 
 static void publish_json(const char *kind, char *json, int qos, bool count_drop)
@@ -128,7 +147,7 @@ static void publish_diag(void)
     int8_t rssi = 0;
     const bool has_rssi = net_rssi(&rssi);
     float temp = 0;
-    const bool has_temp = s_tsens != NULL && temperature_sensor_get_celsius(s_tsens, &temp) == ESP_OK;
+    const bool has_temp = temp_read(&temp);
     const mqtt_msg_diag_t diag = {
         .fw = sysinfo_fw_version(),
         .uptime_s = (uint32_t)(esp_timer_get_time() / 1000000),
