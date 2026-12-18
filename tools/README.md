@@ -8,11 +8,13 @@ Herramientas en Python para correr en la PC (Python 3.11 o superior). Las depend
 | [`virtual_device/`](virtual_device/README.md) | Nodo radar simulado que se conecta al servidor con su certificado; imágenes sintéticas para probar las OTA | 1 | lista |
 | [`sim/`](sim/README.md) | Generador de tramas del LD2450 con escenarios, hacia un puerto serie o un archivo; contesta los comandos como el radar | 2 | lista |
 | [`capture/`](capture/README.md) | Grabar tramas reales del radar para reproducirlas en los tests | 2 | lista |
-| `provision/` | Grabar en la partición NVS de certificados el `.zip` del alta y apagar el Bluetooth del radar | 2 | planificada |
+| [`provision/`](provision/README.md) | Grabar en la partición NVS `certs` el `.zip` del alta y la red Wi-Fi; en el primer arranque el nodo apaga el Bluetooth del radar | 2 | lista |
 | `faults/` | Inyección de fallas: detener el broker, cortar la red | 8 | planificada |
 
 La CA y los certificados de los dispositivos no los genera una herramienta en la PC: los emite el servidor al dar de alta cada dispositivo ([ADR 0003](../docs/decisions/0003-alta-de-dispositivos-con-certificado.md)).
 
 `sim` y `capture` usan pyserial (`tools/requirements-serial.txt`, incluido en `requirements-dev.txt`) y aceptan cualquier URL de pyserial; con `loop://` se prueban sin hardware.
+
+`provision` usa esptool y el generador de particiones NVS de Espressif (`tools/requirements-provision.txt`, también incluido en `requirements-dev.txt`).
 
 Todo lo que generan estas herramientas y contiene material de claves va a una carpeta `out/`, que está en el `.gitignore`. El `.zip` de cada alta también trae una clave privada: va en `tools/virtual_device/out/` o fuera del repositorio.
