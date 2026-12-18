@@ -19,6 +19,7 @@
 #include "mqtt_link.h"
 #include "mqtt_msg.h"
 #include "net.h"
+#include "occupancy.h"
 #include "radar.h"
 #include "remote_log.h"
 #include "sysinfo.h"
@@ -27,12 +28,6 @@
 #define LOOP_MS 100
 /* Un reporte más viejo que esto no se publica: el radar está callado. */
 #define FRESH_US (1000 * 1000)
-/*
- * El conteo tiene que quedarse igual este tiempo para generar un evento. Es un
- * filtro mínimo para no mandar un evento por cada fantasma de una trama; el
- * conteo con histéresis llega con la fase 3 (components/occupancy).
- */
-#define STABLE_US (300 * 1000)
 /*
  * El seq de los eventos tiene que crecer aunque el nodo se reinicie. Para no
  * escribir la flash en cada evento se reservan bloques: en la NVS queda el
@@ -45,6 +40,10 @@
 #define TASK_PRIORITY 4
 
 static const char *TAG = "publisher";
+
+/* Solo los usa la tarea publisher, después de occupancy_setup(). */
+static occupancy_t s_occ;
+static occupancy_config_t s_occ_cfg; /* para los nombres de las áreas en los eventos */
 
 static nvs_handle_t s_nvs;
 static uint32_t s_seq;
@@ -127,18 +126,84 @@ static void publish_json(const char *kind, char *json, int qos, bool count_drop)
     mqtt_msg_free(json);
 }
 
-static void publish_telemetry(const ld2450_report_t *report)
+static void occupancy_config_from_kconfig(occupancy_config_t *cfg)
+{
+    occupancy_default_config(cfg);
+    cfg->confirm_ms = CONFIG_RADAR_NODE_OCC_CONFIRM_MS;
+    cfg->hold_ms = CONFIG_RADAR_NODE_OCC_HOLD_MS;
+}
+
+/*
+ * Arma la configuración de la lógica de ocupación con el menuconfig. Si el
+ * texto de las zonas tiene un error, el nodo cuenta igual, sin zonas.
+ */
+static void occupancy_setup(void)
+{
+    occupancy_config_from_kconfig(&s_occ_cfg);
+    if (!occupancy_parse_zones(CONFIG_RADAR_NODE_OCC_ZONES, &s_occ_cfg) || !occupancy_init(&s_occ, &s_occ_cfg)) {
+        rlog(RLOG_WARNING, TAG, "las zonas del menuconfig no sirven, se cuenta sin zonas: \"%s\"",
+             CONFIG_RADAR_NODE_OCC_ZONES);
+        occupancy_config_from_kconfig(&s_occ_cfg);
+        occupancy_init(&s_occ, &s_occ_cfg);
+    }
+    ESP_LOGI(TAG, "occupancy confirm_ms=%" PRIu32 " hold_ms=%" PRIu32 " zones=%u line=%d", s_occ_cfg.confirm_ms,
+             s_occ_cfg.hold_ms, s_occ_cfg.n_zones, s_occ_cfg.line.enabled);
+}
+
+static void publish_event(const occupancy_event_t *ev)
+{
+    const uint32_t seq = seq_next();
+    const double ts = wallclock_now();
+    char *json = NULL;
+    switch (ev->type) {
+    case OCCUPANCY_EVENT_COUNT:
+        ESP_LOGI(TAG, "count_changed seq=%" PRIu32 " count=%u prev=%u", seq, ev->count, ev->prev);
+        json = mqtt_msg_count_changed(ts, seq, ev->count, ev->prev);
+        break;
+    case OCCUPANCY_EVENT_ZONE: {
+        const char *zone = s_occ_cfg.zones[ev->zone].name;
+        ESP_LOGI(TAG, "zone_changed seq=%" PRIu32 " zone=%s count=%u prev=%u", seq, zone, ev->count, ev->prev);
+        json = mqtt_msg_zone_changed(ts, seq, zone, ev->count, ev->prev);
+        break;
+    }
+    case OCCUPANCY_EVENT_LINE:
+        ESP_LOGI(TAG, "line_crossed seq=%" PRIu32 " dir=%s", seq, ev->inward ? "in" : "out");
+        json = mqtt_msg_line_crossed(ts, seq, ev->inward);
+        break;
+    }
+    publish_json("events", json, 1, true);
+}
+
+static void publish_telemetry(const ld2450_report_t *report, uint8_t counted_mask)
 {
     mqtt_msg_target_t targets[LD2450_MAX_TARGETS];
     size_t n = 0;
     for (unsigned i = 0; i < LD2450_MAX_TARGETS; ++i) {
         if (report->present_mask & (1u << i)) {
             const ld2450_target_t *t = &report->targets[i];
-            targets[n++] = (mqtt_msg_target_t){
-                .x = t->x_mm, .y = t->y_mm, .speed = t->speed_cm_s, .res = t->resolution_mm};
+            targets[n++] = (mqtt_msg_target_t){.x = t->x_mm,
+                                               .y = t->y_mm,
+                                               .speed = t->speed_cm_s,
+                                               .res = t->resolution_mm,
+                                               .counted = (counted_mask & (1u << i)) != 0};
         }
     }
-    publish_json("telemetry", mqtt_msg_telemetry(wallclock_now(), targets, n), 0, false);
+    publish_json("telemetry", mqtt_msg_telemetry(wallclock_now(), occupancy_count(&s_occ), targets, n), 0, false);
+}
+
+/* Contadores de la lógica de ocupación en la consola, para ajustar los tiempos y las zonas en el lugar. */
+static void log_occupancy_stats(void)
+{
+    occupancy_stats_t st;
+    occupancy_get_stats(&s_occ, &st);
+    radar_stats_t radar;
+    radar_get_stats(&radar);
+    ESP_LOGI(TAG,
+             "occupancy count=%u frames=%" PRIu32 " rejected=%" PRIu32 " excluded=%" PRIu32 " started=%" PRIu32
+             " confirmed=%" PRIu32 " dropped=%" PRIu32 " handovers=%" PRIu32 " line_in=%" PRIu32
+             " line_out=%" PRIu32 " overruns=%" PRIu32,
+             occupancy_count(&s_occ), st.frames, st.rejected, st.excluded, st.tracks_started, st.tracks_confirmed,
+             st.tracks_dropped, st.handovers, st.line_in, st.line_out, radar.overruns);
 }
 
 static void publish_diag(void)
@@ -166,9 +231,9 @@ static void publish_diag(void)
 static void publisher_task(void *arg)
 {
     (void)arg;
-    unsigned published = 0; /* al arrancar se supone la sala vacía */
-    int candidate = -1;
-    int64_t candidate_since = 0;
+    radar_sample_t sample;
+    bool have_sample = false;
+    occupancy_result_t result = {0};
     int64_t last_telemetry = 0;
     int64_t last_diag = 0;
     uint32_t connects_seen = 0;
@@ -178,28 +243,26 @@ static void publisher_task(void *arg)
     TickType_t wake = xTaskGetTickCount();
     for (;;) {
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(LOOP_MS));
-        const int64_t now = esp_timer_get_time();
-        radar_sample_t sample;
-        const bool fresh = radar_latest(&sample) && now - sample.timestamp_us < FRESH_US;
-
-        if (fresh) {
-            const int count = sample.report.count;
-            if (count != candidate) {
-                candidate = count;
-                candidate_since = now;
-            } else if ((unsigned)count != published && now - candidate_since >= STABLE_US) {
-                const uint32_t seq = seq_next();
-                ESP_LOGI(TAG, "count_changed seq=%" PRIu32 " count=%d prev=%u", seq, count, published);
-                publish_json("events", mqtt_msg_count_changed(wallclock_now(), seq, (unsigned)count, published), 1,
-                             true);
-                published = (unsigned)count;
+        /*
+         * Todas las tramas pasan por la lógica de ocupación, con la hora en que
+         * llegaron: así los tiempos de confirmación y de espera no dependen de
+         * cuándo corre esta tarea. Si el radar se calla, el conteo queda como
+         * estaba (el aviso lo da la tarea del radar).
+         */
+        while (radar_next(&sample, 0)) {
+            have_sample = true;
+            occupancy_update(&s_occ, &sample.report, sample.timestamp_us / 1000, &result);
+            for (uint8_t i = 0; i < result.n_events; ++i) {
+                publish_event(&result.events[i]);
             }
         }
+        const int64_t now = esp_timer_get_time();
+        const bool fresh = have_sample && now - sample.timestamp_us < FRESH_US;
 
         if (mqtt_link_is_connected()) {
             if (fresh && now - last_telemetry >= telemetry_us) {
                 last_telemetry = now;
-                publish_telemetry(&sample.report);
+                publish_telemetry(&sample.report, result.counted_mask);
             }
             /* Un diag apenas se conecta (y en cada reconexión), después uno por periodo. */
             const uint32_t connects = mqtt_link_connects();
@@ -207,6 +270,7 @@ static void publisher_task(void *arg)
                 connects_seen = connects;
                 last_diag = now;
                 publish_diag();
+                log_occupancy_stats();
             }
         }
         rlog_flush();
@@ -217,6 +281,7 @@ esp_err_t publisher_start(void)
 {
     ESP_RETURN_ON_ERROR(seq_init(), TAG, "seq_init");
     temp_init();
+    occupancy_setup();
     if (xTaskCreate(publisher_task, "publisher", TASK_STACK, NULL, TASK_PRIORITY, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }

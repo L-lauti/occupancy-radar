@@ -36,6 +36,7 @@ typedef struct {
     int16_t y;     /**< mm */
     int16_t speed; /**< cm/s */
     uint16_t res;  /**< mm */
+    bool counted;  /**< La lógica de ocupación lo cuenta como persona (no es un fantasma ni está excluido). */
 } mqtt_msg_target_t;
 
 typedef struct {
@@ -60,8 +61,13 @@ typedef struct {
 char *mqtt_msg_status_online(const char *type, const char *fw, const char *hw, const char *sensor,
                              const char *const *cmds, size_t n_cmds);
 char *mqtt_msg_status_offline(const char *reason);
-char *mqtt_msg_telemetry(double ts, const mqtt_msg_target_t *targets, size_t n_targets);
+/** @p count: personas contadas, que pueden ser menos que los objetivos que ve el radar. */
+char *mqtt_msg_telemetry(double ts, unsigned count, const mqtt_msg_target_t *targets, size_t n_targets);
 char *mqtt_msg_count_changed(double ts, uint32_t seq, unsigned count, unsigned prev);
+/** Cambió cuántas personas hay en el área @p zone. */
+char *mqtt_msg_zone_changed(double ts, uint32_t seq, const char *zone, unsigned count, unsigned prev);
+/** Alguien cruzó la línea de paso: @p inward true si entró. */
+char *mqtt_msg_line_crossed(double ts, uint32_t seq, bool inward);
 char *mqtt_msg_diag(const mqtt_msg_diag_t *diag);
 /** @p level: "debug", "info", "warning" o "error". */
 char *mqtt_msg_log(double ts, const char *level, const char *tag, const char *msg);

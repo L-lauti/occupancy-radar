@@ -85,13 +85,13 @@ char *mqtt_msg_status_offline(const char *reason)
     return finish(msg, ok);
 }
 
-char *mqtt_msg_telemetry(double ts, const mqtt_msg_target_t *targets, size_t n_targets)
+char *mqtt_msg_telemetry(double ts, unsigned count, const mqtt_msg_target_t *targets, size_t n_targets)
 {
     if (targets == NULL && n_targets > 0) {
         return NULL;
     }
     cJSON *msg = new_message();
-    bool ok = msg != NULL && add_ts(msg, ts) && cJSON_AddNumberToObject(msg, "count", (double)n_targets) != NULL;
+    bool ok = msg != NULL && add_ts(msg, ts) && cJSON_AddNumberToObject(msg, "count", count) != NULL;
     cJSON *list = ok ? cJSON_AddArrayToObject(msg, "targets") : NULL;
     ok = ok && list != NULL;
     for (size_t i = 0; ok && i < n_targets; ++i) {
@@ -99,7 +99,8 @@ char *mqtt_msg_telemetry(double ts, const mqtt_msg_target_t *targets, size_t n_t
         ok = t != NULL && cJSON_AddNumberToObject(t, "x", targets[i].x) != NULL &&
              cJSON_AddNumberToObject(t, "y", targets[i].y) != NULL &&
              cJSON_AddNumberToObject(t, "speed", targets[i].speed) != NULL &&
-             cJSON_AddNumberToObject(t, "res", targets[i].res) != NULL;
+             cJSON_AddNumberToObject(t, "res", targets[i].res) != NULL &&
+             cJSON_AddBoolToObject(t, "counted", targets[i].counted) != NULL;
         if (ok) {
             ok = cJSON_AddItemToArray(list, t);
         }
@@ -110,13 +111,42 @@ char *mqtt_msg_telemetry(double ts, const mqtt_msg_target_t *targets, size_t n_t
     return finish(msg, ok);
 }
 
-char *mqtt_msg_count_changed(double ts, uint32_t seq, unsigned count, unsigned prev)
+/* Un evento con ts, seq y type ya cargados. */
+static cJSON *new_event(double ts, uint32_t seq, const char *type)
 {
     cJSON *msg = new_message();
-    const bool ok = msg != NULL && add_ts(msg, ts) && cJSON_AddNumberToObject(msg, "seq", seq) != NULL &&
-                    cJSON_AddStringToObject(msg, "type", "count_changed") != NULL &&
+    if (msg != NULL && !(add_ts(msg, ts) && cJSON_AddNumberToObject(msg, "seq", seq) != NULL &&
+                         cJSON_AddStringToObject(msg, "type", type) != NULL)) {
+        cJSON_Delete(msg);
+        return NULL;
+    }
+    return msg;
+}
+
+char *mqtt_msg_count_changed(double ts, uint32_t seq, unsigned count, unsigned prev)
+{
+    cJSON *msg = new_event(ts, seq, "count_changed");
+    const bool ok = msg != NULL && cJSON_AddNumberToObject(msg, "count", count) != NULL &&
+                    cJSON_AddNumberToObject(msg, "prev", prev) != NULL;
+    return finish(msg, ok);
+}
+
+char *mqtt_msg_zone_changed(double ts, uint32_t seq, const char *zone, unsigned count, unsigned prev)
+{
+    if (zone == NULL || zone[0] == '\0') {
+        return NULL;
+    }
+    cJSON *msg = new_event(ts, seq, "zone_changed");
+    const bool ok = msg != NULL && cJSON_AddStringToObject(msg, "zone", zone) != NULL &&
                     cJSON_AddNumberToObject(msg, "count", count) != NULL &&
                     cJSON_AddNumberToObject(msg, "prev", prev) != NULL;
+    return finish(msg, ok);
+}
+
+char *mqtt_msg_line_crossed(double ts, uint32_t seq, bool inward)
+{
+    cJSON *msg = new_event(ts, seq, "line_crossed");
+    const bool ok = msg != NULL && cJSON_AddStringToObject(msg, "dir", inward ? "in" : "out") != NULL;
     return finish(msg, ok);
 }
 
