@@ -11,6 +11,10 @@ Claves:
   commands:{id}            lista con los IDs de los últimos comandos
   command:{cmd_id}         JSON del comando y su estado
   firmwares, firmware:{sha} firmware subido
+  coredumps:{id}           lista con los sha256 de los últimos core dumps, del más nuevo al más viejo
+  coredump:{id}:{sha}      hash con el resumen ("meta", JSON) y el volcado ("data", base64)
+  coredump_upload:{id}:{sha}, coredump_parts:{id}:{sha}
+                           el resumen y las partes de un core dump que se está recibiendo (vencen)
   alerts                   stream con las alertas de toda la flota
   users                    hash usuario -> hash de la contraseña
   setup_code               hash del código para crear el primer usuario
@@ -19,6 +23,7 @@ Claves:
 
 from __future__ import annotations
 
+import base64
 import json
 import secrets
 from typing import Any
@@ -33,6 +38,7 @@ COMMANDS_KEPT = 50
 COMMAND_TTL = 30 * 86400
 COMMAND_FINAL = ("done", "failed")
 COMMAND_ACTIVE_FOR = 600.0
+COREDUMPS_KEPT = 5
 # Un dispositivo en línea manda `diag` cada 30 s. Si pasa este tiempo sin que mande nada, se lo da
 # por desconectado aunque el testamento no haya llegado (ver ingest.expire_silent).
 STALE_AFTER = 90.0
@@ -101,6 +107,8 @@ async def list_devices(r: Redis) -> list[dict[str, Any]]:
 
 async def delete_device(r: Redis, device_id: str) -> None:
     command_ids = await r.lrange(f"commands:{device_id}", 0, -1)
+    coredumps = await r.lrange(f"coredumps:{device_id}", 0, -1)
+    uploads = [k async for k in r.scan_iter(match=f"coredump_*:{device_id}:*")]
     keys = [
         f"device:{device_id}",
         f"telemetry:{device_id}",
@@ -111,6 +119,9 @@ async def delete_device(r: Redis, device_id: str) -> None:
         f"alert_state:{device_id}",
         f"commands:{device_id}",
         *(f"command:{c}" for c in command_ids),
+        f"coredumps:{device_id}",
+        *(f"coredump:{device_id}:{s}" for s in coredumps),
+        *uploads,
     ]
     await r.delete(*keys)
     await r.srem("devices", device_id)
@@ -223,6 +234,49 @@ async def list_firmware(r: Redis) -> list[dict[str, Any]]:
 async def delete_firmware(r: Redis, sha256: str) -> None:
     await r.delete(f"firmware:{sha256}")
     await r.srem("firmwares", sha256)
+
+
+# --- core dumps ---------------------------------------------------------------------------------
+
+
+async def coredump_exists(r: Redis, device_id: str, sha256: str) -> bool:
+    return bool(await r.exists(f"coredump:{device_id}:{sha256}"))
+
+
+async def save_coredump(r: Redis, device_id: str, meta: dict[str, Any], data: bytes) -> None:
+    """Guarda un core dump completo. Se quedan los últimos COREDUMPS_KEPT de cada dispositivo."""
+    key = f"coredumps:{device_id}"
+    await r.hset(
+        f"coredump:{device_id}:{meta['sha256']}",
+        mapping={"meta": json.dumps(meta, ensure_ascii=False), "data": base64.b64encode(data).decode()},
+    )
+    await r.lpush(key, meta["sha256"])
+    old = await r.lrange(key, COREDUMPS_KEPT, -1)
+    if old:
+        await r.ltrim(key, 0, COREDUMPS_KEPT - 1)
+        await r.delete(*(f"coredump:{device_id}:{s}" for s in old))
+
+
+async def list_coredumps(r: Redis, device_id: str) -> list[dict[str, Any]]:
+    """Los resúmenes, del más nuevo al más viejo, sin los volcados."""
+    items = []
+    for sha in await r.lrange(f"coredumps:{device_id}", 0, -1):
+        meta = _loads(await r.hget(f"coredump:{device_id}:{sha}", "meta"))
+        if meta is not None:
+            items.append(meta)
+    return items
+
+
+async def get_coredump(r: Redis, device_id: str, sha256: str) -> tuple[dict[str, Any], bytes] | None:
+    meta, data = await r.hmget(f"coredump:{device_id}:{sha256}", ["meta", "data"])
+    if meta is None or data is None:
+        return None
+    return json.loads(meta), base64.b64decode(data)
+
+
+async def delete_coredump(r: Redis, device_id: str, sha256: str) -> bool:
+    await r.lrem(f"coredumps:{device_id}", 0, sha256)
+    return bool(await r.delete(f"coredump:{device_id}:{sha256}"))
 
 
 # --- usuarios -----------------------------------------------------------------------------------

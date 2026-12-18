@@ -223,6 +223,122 @@ static void test_diag_unknown_values_are_null(void)
     TEST_ASSERT_NULL(mqtt_msg_diag(NULL));
 }
 
+static const char *const DUMP_SHA = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
+static void test_coredump_info(void)
+{
+    const uint32_t bt[] = {0x400d5a3c, 0x400d6b10, 0x40088e21};
+    const mqtt_msg_coredump_info_t info = {
+        .sha256 = DUMP_SHA,
+        .size = 24576,
+        .fw = "0.4.0",
+        .elf_sha256 = "3c1f0a9be",
+        .task = "commands",
+        .pc = 0x400d5a3c,
+        .reason = "LoadProhibited",
+        .has_addr = true,
+        .addr = 0,
+        .backtrace = bt,
+        .n_backtrace = 3,
+    };
+    cJSON *obj = parse(mqtt_msg_coredump_info(&info));
+    TEST_ASSERT_EQUAL_STRING(DUMP_SHA, str(obj, "sha256"));
+    TEST_ASSERT_EQUAL_DOUBLE(24576, num(obj, "size"));
+    TEST_ASSERT_EQUAL_STRING("0.4.0", str(obj, "fw"));
+    TEST_ASSERT_EQUAL_STRING("3c1f0a9be", str(obj, "elf_sha256"));
+    TEST_ASSERT_EQUAL_STRING("commands", str(obj, "task"));
+    TEST_ASSERT_EQUAL_STRING("0x400d5a3c", str(obj, "pc"));
+    TEST_ASSERT_EQUAL_STRING("LoadProhibited", str(obj, "reason"));
+    TEST_ASSERT_EQUAL_STRING("0x00000000", str(obj, "addr"));
+    const cJSON *list = cJSON_GetObjectItemCaseSensitive(obj, "backtrace");
+    TEST_ASSERT_EQUAL_INT(3, cJSON_GetArraySize(list));
+    TEST_ASSERT_EQUAL_STRING("0x40088e21", cJSON_GetArrayItem(list, 2)->valuestring);
+    TEST_ASSERT_TRUE(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(obj, "backtrace_corrupted")));
+    cJSON_Delete(obj);
+}
+
+static void test_coredump_info_optional_fields_and_limits(void)
+{
+    /* Sin motivo, dirección ni backtrace (RISC-V): no se mandan los campos. Sin la versión, null. */
+    mqtt_msg_coredump_info_t info = {
+        .sha256 = DUMP_SHA, .size = 100, .elf_sha256 = "3c1f0a9be", .task = "main", .pc = 0x42000010};
+    cJSON *obj = parse(mqtt_msg_coredump_info(&info));
+    TEST_ASSERT_TRUE(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(obj, "fw")));
+    TEST_ASSERT_NULL(cJSON_GetObjectItemCaseSensitive(obj, "addr"));
+    TEST_ASSERT_NULL(cJSON_GetObjectItemCaseSensitive(obj, "reason"));
+    TEST_ASSERT_NULL(cJSON_GetObjectItemCaseSensitive(obj, "backtrace"));
+    TEST_ASSERT_NULL(cJSON_GetObjectItemCaseSensitive(obj, "backtrace_corrupted"));
+    cJSON_Delete(obj);
+
+    /* Un motivo largo se recorta y el backtrace se corta en MQTT_MSG_COREDUMP_BT_MAX. */
+    char reason[300];
+    memset(reason, 'x', sizeof(reason) - 1);
+    reason[sizeof(reason) - 1] = '\0';
+    uint32_t bt[MQTT_MSG_COREDUMP_BT_MAX + 4] = {0};
+    info.reason = reason;
+    info.backtrace = bt;
+    info.n_backtrace = MQTT_MSG_COREDUMP_BT_MAX + 4;
+    info.backtrace_corrupted = true;
+    obj = parse(mqtt_msg_coredump_info(&info));
+    TEST_ASSERT_EQUAL_size_t(MQTT_MSG_COREDUMP_REASON_MAX - 1, strlen(str(obj, "reason")));
+    TEST_ASSERT_EQUAL_INT(MQTT_MSG_COREDUMP_BT_MAX, cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(obj, "backtrace")));
+    TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(obj, "backtrace_corrupted")));
+    cJSON_Delete(obj);
+
+    /* Datos que faltan o no sirven. */
+    info = (mqtt_msg_coredump_info_t){.sha256 = "abc", .size = 100, .fw = "0.4.0", .elf_sha256 = "3c", .task = "main"};
+    TEST_ASSERT_NULL(mqtt_msg_coredump_info(&info));
+    info.sha256 = "9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08";
+    TEST_ASSERT_NULL(mqtt_msg_coredump_info(&info));
+    info.sha256 = DUMP_SHA;
+    info.size = 0;
+    TEST_ASSERT_NULL(mqtt_msg_coredump_info(&info));
+    info.size = 100;
+    info.task = NULL;
+    TEST_ASSERT_NULL(mqtt_msg_coredump_info(&info));
+    info.task = "main";
+    info.n_backtrace = 2;
+    TEST_ASSERT_NULL(mqtt_msg_coredump_info(&info));
+    TEST_ASSERT_NULL(mqtt_msg_coredump_info(NULL));
+}
+
+static void test_coredump_chunk_base64(void)
+{
+    /* Los tres casos de relleno del base64 (RFC 4648). */
+    const struct {
+        const char *raw;
+        const char *encoded;
+    } cases[] = {{"f", "Zg=="}, {"fo", "Zm8="}, {"foo", "Zm9v"}, {"foob", "Zm9vYg=="}, {"fooba", "Zm9vYmE="},
+                 {"foobar", "Zm9vYmFy"}};
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        cJSON *obj = parse(mqtt_msg_coredump_chunk(DUMP_SHA, 1024, (const uint8_t *)cases[i].raw,
+                                                   strlen(cases[i].raw)));
+        TEST_ASSERT_EQUAL_STRING(DUMP_SHA, str(obj, "sha256"));
+        TEST_ASSERT_EQUAL_DOUBLE(1024, num(obj, "off"));
+        TEST_ASSERT_EQUAL_STRING(cases[i].encoded, str(obj, "data"));
+        cJSON_Delete(obj);
+    }
+}
+
+static void test_coredump_chunk_limits(void)
+{
+    static uint8_t data[MQTT_MSG_COREDUMP_CHUNK_MAX + 1];
+    for (size_t i = 0; i < sizeof(data); ++i) {
+        data[i] = (uint8_t)(i * 7u);
+    }
+    char *json = mqtt_msg_coredump_chunk(DUMP_SHA, 0, data, MQTT_MSG_COREDUMP_CHUNK_MAX);
+    TEST_ASSERT_NOT_NULL(json);
+    /* Con el topic y el encabezado MQTT tiene que entrar en el buffer de 1024 bytes de esp-mqtt. */
+    TEST_ASSERT_LESS_THAN_size_t(900, strlen(json));
+    cJSON *obj = parse(json);
+    TEST_ASSERT_EQUAL_size_t((MQTT_MSG_COREDUMP_CHUNK_MAX + 2) / 3 * 4, strlen(str(obj, "data")));
+    cJSON_Delete(obj);
+    TEST_ASSERT_NULL(mqtt_msg_coredump_chunk(DUMP_SHA, 0, data, MQTT_MSG_COREDUMP_CHUNK_MAX + 1));
+    TEST_ASSERT_NULL(mqtt_msg_coredump_chunk(DUMP_SHA, 0, data, 0));
+    TEST_ASSERT_NULL(mqtt_msg_coredump_chunk(DUMP_SHA, 0, NULL, 4));
+    TEST_ASSERT_NULL(mqtt_msg_coredump_chunk("abc", 0, data, 4));
+}
+
 static void test_log_escapes_text(void)
 {
     cJSON *obj = parse(mqtt_msg_log(1767225600, "warning", "radar", "dijo \"hola\"\ny chau\\"));
@@ -409,6 +525,10 @@ int main(void)
     RUN_TEST(test_diag_unknown_values_are_null);
     RUN_TEST(test_log_escapes_text);
     RUN_TEST(test_cmd_ack);
+    RUN_TEST(test_coredump_info);
+    RUN_TEST(test_coredump_info_optional_fields_and_limits);
+    RUN_TEST(test_coredump_chunk_base64);
+    RUN_TEST(test_coredump_chunk_limits);
     RUN_TEST(test_parse_cmd);
     RUN_TEST(test_parse_cmd_without_nul_terminator);
     RUN_TEST(test_parse_cmd_errors);

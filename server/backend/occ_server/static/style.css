@@ -182,6 +182,7 @@ p { margin: 0 0 12px; }
   .order-3 { order: 3; }
   .order-4 { order: 4; }
   .order-5 { order: 5; }
+  .order-6 { order: 6; }
 }
 /* Subtítulo de una tarjeta con un botón a la derecha. */
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 22px 0 10px; }
@@ -377,3 +378,12 @@ details.table-view summary { cursor: pointer; color: var(--ink-2); font-size: 0.
   * { transition: none !important; }
   .device-card:hover { transform: none; }
 }
+
+/* Fallas: un bloque por core dump, con el backtrace plegado. */
+.crash { padding: 12px 0; border-top: 1px solid var(--grid); }
+.crash-head { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.crash-title { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.crash > .sub { margin-top: 4px; }
+.crash pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.82rem; color: var(--ink-2); }
+.crash-help { margin: 12px 0 0; font-size: 0.85rem; }
+.crash-help code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; }

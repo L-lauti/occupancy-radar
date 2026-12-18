@@ -48,6 +48,7 @@ UART1 --> radar --(cada reporte, cola de 16)--> publisher [occupancy] --> mqtt_l
 - `radar`: única dueña de la UART1 y del parser del LD2450. Encola cada reporte con la hora en que llegó.
 - `publisher`: pasa cada reporte por la lógica de ocupación (`components/occupancy`, ver [design.md](design.md#lógica-de-ocupación)), guarda sus eventos (`count_changed`, `zone_changed`, `line_crossed`) en la cola persistente (`components/event_queue`, [ADR 0005](decisions/0005-cola-de-eventos.md)) y los publica desde ahí a medida que el broker confirma los anteriores. También publica la telemetría con el conteo y qué objetivos cuenta, el diagnóstico y el log remoto. Es la única que vacía la cola del log remoto.
 - `commands`: ejecuta los comandos que el callback de MQTT validó y encoló, y contesta en `cmd/ack`.
+- Core dump: si al arrancar hay uno en la partición `coredump`, `publisher` lo manda de a partes y lo borra cuando el broker confirmó todo ([ADR 0006](decisions/0006-core-dump-por-mqtt.md)).
 - El Wi-Fi y MQTT reintentan con backoff desde timers de `esp_timer`, sin tareas propias.
 
 La lógica de ocupación no es una tarea aparte: es código puro que corre dentro de `publisher`, así que no necesita locks. El `radar_count` del latido es lo que ve el radar en ese momento, sin pasar por la lógica. Watchdog de tareas habilitado; nada bloqueante en los callbacks.

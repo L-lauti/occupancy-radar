@@ -70,6 +70,21 @@ def test_since_and_from_seq_skip_older_history():
     assert rep.events == 30 and rep.missing == []
 
 
+def test_since_places_events_without_time_by_seq():
+    """Los que el nodo generó antes de tener hora no traen ts: cuentan según su seq."""
+
+    def no_ts(seq):
+        return {"seq": seq, "type": "count_changed", "rx": T0 + seq * 15 + 0.3}
+
+    events = [no_ts(s) if s in (3, 4, 25) else ev(s, T0 + s * 15) for s in range(40)]
+    rep = check(load_events(xrange_dump(events)), since=T0 + 10 * 15)
+    # 3 y 4 son de antes del corte; 25 es de después y llena su lugar.
+    assert rep.ok and rep.events == 30 and (rep.first_seq, rep.last_seq) == (10, 39)
+    rep = check(load_events(xrange_dump([e for e in events if e["seq"] != 25])), since=T0 + 10 * 15)
+    assert rep.missing == [25]
+    assert check(load_events(xrange_dump(events)), since=T0 + 10_000).events == 0
+
+
 def test_api_list_is_newest_first():
     api = list(reversed(outage(n=10, down_from=3, down_to=6)))
     rep = check(load_events(api))

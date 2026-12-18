@@ -74,6 +74,36 @@ char *mqtt_msg_log(double ts, const char *level, const char *tag, const char *ms
 /** @p progress fuera de 0..100 y @p detail NULL no se mandan. */
 char *mqtt_msg_cmd_ack(const char *id, const char *status, int progress, const char *detail);
 
+/*
+ * El core dump de la última falla viaja en el topic `coredump`: primero un
+ * resumen y después el volcado en partes de hasta MQTT_MSG_COREDUMP_CHUNK_MAX
+ * bytes en base64. Así cada mensaje, con el JSON y el topic, entra en el
+ * buffer de 1 KB de esp-mqtt. El sha256 del volcado entero identifica a qué
+ * volcado pertenece cada parte.
+ */
+#define MQTT_MSG_COREDUMP_CHUNK_MAX 512
+#define MQTT_MSG_COREDUMP_BT_MAX 16
+#define MQTT_MSG_COREDUMP_REASON_MAX 128 /**< Se recorta el motivo, con el NUL. */
+
+typedef struct {
+    const char *sha256;           /**< 64 dígitos hexadecimales del volcado entero. */
+    uint32_t size;                /**< Bytes del volcado. */
+    const char *fw;               /**< Versión que falló; NULL si ya no está en la flash. */
+    const char *elf_sha256;       /**< Comienzo del sha256 del ELF de la app que falló, en hexadecimal. */
+    const char *task;             /**< Tarea que falló. */
+    uint32_t pc;                  /**< Dónde falló. */
+    const char *reason;           /**< Motivo de la falla; NULL si no se sabe. */
+    bool has_addr;
+    uint32_t addr;                /**< La dirección que no se pudo leer o escribir (EXCVADDR o mtval). */
+    const uint32_t *backtrace;    /**< PC de cada llamada, de la que falló hacia afuera (solo en Xtensa). */
+    size_t n_backtrace;           /**< Se mandan como mucho MQTT_MSG_COREDUMP_BT_MAX. */
+    bool backtrace_corrupted;
+} mqtt_msg_coredump_info_t;
+
+char *mqtt_msg_coredump_info(const mqtt_msg_coredump_info_t *info);
+/** La parte del volcado @p sha256 que empieza en @p off. @p len de 1 a MQTT_MSG_COREDUMP_CHUNK_MAX. */
+char *mqtt_msg_coredump_chunk(const char *sha256, uint32_t off, const uint8_t *data, size_t len);
+
 void mqtt_msg_free(char *json);
 
 typedef struct {

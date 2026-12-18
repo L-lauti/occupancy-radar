@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
@@ -67,24 +68,47 @@ def load_events(data: Any) -> list[dict[str, Any]]:
     return events
 
 
+def _has_seq(e: dict[str, Any]) -> bool:
+    seq = e.get("seq")
+    return isinstance(seq, int) and not isinstance(seq, bool)
+
+
+def _has_ts(e: dict[str, Any]) -> bool:
+    return isinstance(e.get("ts"), int | float)
+
+
 def check(
     events: list[dict[str, Any]],
     since: float | None = None,
     from_seq: int | None = None,
     late_seconds: float = DEFAULT_LATE_SECONDS,
 ) -> Report:
-    """Revisa los eventos con `ts >= since` y `seq >= from_seq`; los anteriores son de otras pruebas."""
+    """Revisa los eventos con `ts >= since` y `seq >= from_seq`; los anteriores son de otras pruebas.
+
+    Los que el nodo generó antes de tener hora no traen `ts`: con `since` se ubican por su seq, y entran
+    desde el primer seq con `ts >= since`. Si no, uno sin `ts` de una prueba anterior abriría un hueco
+    falso hasta el corte.
+    """
     rep = Report()
     seqs: list[int] = []
+    since_seq: float | None = None
+    if since is not None:
+        # Sin ningún evento con hora en el rango, el corte queda después de todos.
+        since_seq = min(
+            (e["seq"] for e in events if _has_seq(e) and _has_ts(e) and e["ts"] >= since),
+            default=math.inf,
+        )
     for e in events:
         ts = e.get("ts")
-        if since is not None and isinstance(ts, int | float) and ts < since:
+        if since is not None and _has_ts(e) and ts < since:
             continue
-        seq = e.get("seq")
-        if not isinstance(seq, int) or isinstance(seq, bool):
+        if not _has_seq(e):
             rep.without_seq += 1
             continue
+        seq = e["seq"]
         if from_seq is not None and seq < from_seq:
+            continue
+        if since_seq is not None and not _has_ts(e) and seq < since_seq:
             continue
         rep.events += 1
         if seqs and seq <= seqs[-1] and seq not in seqs:
@@ -152,7 +176,12 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     ev = sub.add_parser("events", help="revisar los eventos que guardó el servidor")
     ev.add_argument("dump", help="salida de redis-cli --json XRANGE events:<id> - + o de la API (- = stdin)")
-    ev.add_argument("--since", type=float, help="solo eventos con ts (hora del nodo, epoch) desde este valor")
+    ev.add_argument(
+        "--since",
+        type=float,
+        help="solo eventos con ts (hora del nodo, epoch) desde este valor; los que no traen ts, "
+        "desde el primer seq del rango",
+    )
     ev.add_argument("--from-seq", type=int, help="solo eventos desde este seq")
     ev.add_argument(
         "--late", type=float, default=DEFAULT_LATE_SECONDS, help="segundos de demora para contar como tarde"

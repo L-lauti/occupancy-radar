@@ -35,6 +35,9 @@ class AppImage:
     built: str
     size: int
     sha256: str
+    # El sha256 del ELF de esa compilación. Un core dump trae su comienzo: así se sabe con qué ELF
+    # se lee.
+    elf_sha256: str
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -66,4 +69,10 @@ def parse_app_image(data: bytes) -> AppImage:
         built=built,
         size=len(data),
         sha256=hashlib.sha256(data).hexdigest(),
+        elf_sha256=elf_sha256(data),
     )
+
+
+def elf_sha256(data: bytes) -> str:
+    """El sha256 del ELF que guarda esp_app_desc_t. Alcanza con el comienzo de la imagen."""
+    return data[APP_DESC_OFFSET + 144 : APP_DESC_OFFSET + 176].hex()

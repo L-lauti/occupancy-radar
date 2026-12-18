@@ -44,6 +44,9 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 - Tests en la PC de la cola: cortes de energía, archivos cortados o dañados, cola llena, un corte de 1500 eventos y la capacidad con el tamaño del nodo.
 - `tools/faults`: revisa en Redis que, después de una falla, no falte ni se repita ningún `seq`. Procedimiento de la prueba del broker detenido en `docs/testing.md`.
 - Radar simulado en el perfil de la placa de pruebas (`CONFIG_RADAR_NODE_FAKE_RADAR`): una persona entra y sale cada 30 s, para tener eventos sin el LD2450.
+- Core dump de la última falla (ADR 0006): al arrancar, el nodo manda por MQTT un resumen (tarea, `pc`, motivo, backtrace, versión) y el volcado en partes de 512 bytes, y borra la partición cuando el broker confirmó todo. El servidor genera una alerta con el resumen, arma el volcado, controla el sha256 y guarda los últimos 5 de cada dispositivo. La página los muestra en la tarjeta «Fallas», con descarga, borrado y si el ELF coincide con un firmware subido.
+- Comando `crash`, solo en la compilación de pruebas (`CONFIG_RADAR_NODE_TEST_CRASH`), para provocar una falla y probar el core dump. La página muestra el botón solo si el dispositivo lo anuncia.
+- El servidor guarda el sha256 del ELF de cada firmware subido; el de los que se subieron antes lo completa al listarlos.
 
 ### Cambiado
 

@@ -24,6 +24,9 @@ CONFIG_RADAR_NODE_OTA_SELFTEST_RADAR_FRAMES=0
 # Sin radar, una persona simulada entra y sale cada 30 s para que haya eventos (para probar la cola).
 CONFIG_RADAR_NODE_FAKE_RADAR=y
 
+# El comando `crash` provoca una falla para probar el core dump.
+CONFIG_RADAR_NODE_TEST_CRASH=y
+
 # UART1 del radar en GPIO16 y GPIO17, libres en el WROOM-32 (en un WROVER son de la PSRAM).
 CONFIG_RADAR_NODE_LD2450_RX_GPIO=16
 CONFIG_RADAR_NODE_LD2450_TX_GPIO=17

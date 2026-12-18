@@ -16,6 +16,7 @@
 #include "mqtt_msg.h"
 #include "ota.h"
 #include "radar.h"
+#include "sdkconfig.h"
 
 #define QUEUE_LEN 4
 #define TASK_STACK 6144
@@ -29,8 +30,14 @@
 
 static const char *TAG = "commands";
 
-static const char *const NAMES_WITH_LED[] = {"reboot", "identify", "radar_reset", "ota"};
-static const char *const NAMES_WITHOUT_LED[] = {"reboot", "radar_reset", "ota"};
+#if CONFIG_RADAR_NODE_TEST_CRASH
+#define TEST_CRASH_NAME , "crash"
+#else
+#define TEST_CRASH_NAME
+#endif
+
+static const char *const NAMES_WITH_LED[] = {"reboot", "identify", "radar_reset", "ota" TEST_CRASH_NAME};
+static const char *const NAMES_WITHOUT_LED[] = {"reboot", "radar_reset", "ota" TEST_CRASH_NAME};
 
 /* Lo que pasa por la cola: el comando y, si es `ota`, sus argumentos ya leídos. */
 typedef struct {
@@ -74,6 +81,33 @@ static void do_reboot(const mqtt_msg_cmd_t *cmd)
     esp_restart();
 }
 
+#if CONFIG_RADAR_NODE_TEST_CRASH
+/* En una variable volatile: escribir en NULL directo el compilador lo puede cambiar por otra instrucción. */
+static volatile uint32_t *volatile s_crash_target = NULL;
+
+/* Aparte y sin inline, para que el backtrace del core dump muestre de dónde vino la falla. */
+static void __attribute__((noinline)) crash_now(void)
+{
+    *s_crash_target = 0xDEAD;
+}
+
+/*
+ * Falla de prueba: deja un core dump como una falla de verdad. No avisa al
+ * broker que se va, así que el servidor se entera por el último deseo de la
+ * conexión, igual que si se cayera solo.
+ */
+static void do_crash(const mqtt_msg_cmd_t *cmd)
+{
+    ack(cmd->id, "accepted", "provocando la falla de prueba");
+    if (!save_pending(cmd->id)) {
+        ESP_LOGW(TAG, "pending_save_failed id=%s", cmd->id);
+    }
+    ESP_LOGW(TAG, "crash_requested id=%s", cmd->id);
+    vTaskDelay(pdMS_TO_TICKS(500)); /* que salga el ack */
+    crash_now();
+}
+#endif
+
 static void execute(const queued_cmd_t *item)
 {
     const mqtt_msg_cmd_t *cmd = &item->cmd;
@@ -85,6 +119,10 @@ static void execute(const queued_cmd_t *item)
         ack(cmd->id, "failed", "hay una actualización en curso");
     } else if (strcmp(cmd->cmd, "reboot") == 0) {
         do_reboot(cmd);
+#if CONFIG_RADAR_NODE_TEST_CRASH
+    } else if (strcmp(cmd->cmd, "crash") == 0) {
+        do_crash(cmd);
+#endif
     } else if (strcmp(cmd->cmd, "identify") == 0) {
         if (led_identify(IDENTIFY_MS)) {
             ack(cmd->id, "done", "LED parpadeando 5 s");

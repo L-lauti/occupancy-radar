@@ -14,7 +14,12 @@ from occ_server import config, pki
 
 
 def make_image(
-    *, project: str = "radar-node", version: str = "0.2.0", chip_id: int = 0x0005, size: int = 4096
+    *,
+    project: str = "radar-node",
+    version: str = "0.2.0",
+    chip_id: int = 0x0005,
+    size: int = 4096,
+    elf_sha256: bytes = bytes(range(32)),
 ) -> bytes:
     """Arma una imagen de app de ESP-IDF mínima: encabezado, un segmento y esp_app_desc_t."""
     header = bytearray(24)
@@ -34,6 +39,7 @@ def make_image(
     put(80, "12:00:00", 16)
     put(96, "Dec 17 2026", 16)
     put(112, "v5.5.7", 32)
+    desc[144:176] = elf_sha256
     data = bytes(header + segment + desc)
     return data + b"\xff" * (size - len(data))
 

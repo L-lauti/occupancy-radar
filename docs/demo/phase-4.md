@@ -49,4 +49,30 @@ Pendiente.
 
 ## Core dump
 
-Pendiente.
+### Qué mostrar
+
+1. Por qué hace falta: el nodo va a estar en una sala, sin USB. Si se cuelga, ESP-IDF guarda un core dump en la flash y reinicia; ahora el nodo lo manda al servidor apenas se vuelve a conectar, por la misma conexión MQTT con TLS mutuo, y lo borra cuando el broker confirmó todo ([ADR 0006](../decisions/0006-core-dump-por-mqtt.md)).
+2. En la página, el botón «Provocar falla de prueba» de la placa de pruebas. El nodo se cuelga escribiendo en una dirección nula, se reinicia y en unos segundos aparece:
+   - la alerta «se reinició por una falla: StoreProhibited en la tarea commands»;
+   - `último reinicio: panic` en el diagnóstico;
+   - el volcado en la tarjeta «Fallas», con la tarea, el `pc`, la dirección, el backtrace y si coincide con un firmware subido.
+3. Descargar el volcado y leerlo con el ELF de esa compilación: `idf.py coredump-info` muestra la línea de `commands.c` donde se colgó y la pila de llamadas.
+
+### Cómo reproducirlo
+
+Tests en la PC y del servidor:
+
+```sh
+cmake -S tests/host -B build-host && cmake --build build-host
+ctest --test-dir build-host -R mqtt_msg --output-on-failure
+cd server/backend && pytest -k "coredump or crash"
+```
+
+Con la placa de pruebas, que trae el comando `crash` (`CONFIG_RADAR_NODE_TEST_CRASH`), el paso a paso está en [docs/testing.md](../testing.md#core-dump-de-una-falla).
+
+### Estado
+
+- [x] Payloads del resumen y de las partes con tests en la PC (con UBSan; en el CI también con ASan)
+- [x] Envío en el firmware con confirmación de cada parte; compila para el ESP32-C3 y para la placa de pruebas, sin warnings
+- [x] Ingesta, almacenamiento, API y tarjeta «Fallas» en la página, con tests del servidor
+- [x] Prueba de punta a punta con la placa de pruebas el 18/12/2026: volcado de 20.612 bytes entero, leído con el ELF y sin reenvíos ([resultado](../testing.md#core-dump-de-una-falla))
