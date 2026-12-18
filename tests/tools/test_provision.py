@@ -213,6 +213,23 @@ def test_provision_flashes_the_partition_and_leaves_nothing_behind(tmp_path, bun
     assert not out_dir.exists()
 
 
+def test_provision_uses_the_chosen_chip(tmp_path, bundle_zip):
+    code, tools, _ = run_main(tmp_path, str(bundle_zip), "--ssid", "MiRed", "--port", "COM5")
+    assert code == 0
+    assert all(c[c.index("--chip") + 1] == "esp32c3" for c in tools.calls if "esptool" in c)
+
+    code, tools, _ = run_main(
+        tmp_path, str(bundle_zip), "--ssid", "MiRed", "--port", "COM5", "--chip", "esp32"
+    )
+    assert code == 0
+    esptool = [c for c in tools.calls if "esptool" in c]
+    assert len(esptool) == 2
+    assert all(c[c.index("--chip") + 1] == "esp32" for c in esptool)
+
+    with pytest.raises(SystemExit):
+        p.build_parser().parse_args([str(bundle_zip), "--ssid", "MiRed", "--chip", "esp32s3"])
+
+
 def test_provision_refuses_another_board_unless_forced(tmp_path, bundle_zip, capsys):
     other = MAC_OUTPUT.replace("a1:b2:c3", "00:11:22")
     code, tools, _ = run_main(

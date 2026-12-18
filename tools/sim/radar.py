@@ -66,8 +66,8 @@ class RadarState:
         elif word == f.CMD_RESTART:
             self.restarts += 1
             self.config_mode = False
-        # Restablecer de fábrica y pedir la MAC se aceptan sin datos: el lugar de la MAC en el ACK
-        # difiere entre las fuentes y falta confirmarlo con el radar real.
+        # Restablecer de fábrica y pedir la MAC se aceptan sin datos: el ACK de la MAC no coincide
+        # entre las fuentes (ni dentro del PDF V1.03) y falta confirmarlo con el radar real.
         elif word not in (f.CMD_FACTORY_RESET, f.CMD_GET_MAC):
             self.log.append(f"comando 0x{word:04X} desconocido o con valor inválido")
             return f.encode_ack(word, STATUS_FAIL)

@@ -34,9 +34,12 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 - Autotest de la versión nueva (Wi-Fi, broker y tramas del radar, con tiempo y cantidad de tramas en Kconfig). Si no pasa, el bootloader vuelve a la versión anterior y el nodo informa el motivo en `cmd/ack` después de arrancar.
 - Imágenes de la app firmadas con RSA-3072, sin secure boot por hardware ni eFuses (ADR 0004).
 - `tools/firmware`: crea la clave de firma fuera del repositorio, firma y verifica la imagen del build y graba la primera app firmada en una placa nueva.
+- Perfil `sdkconfig.esp32-pruebas` para probar Wi-Fi, MQTT y OTA con un ESP32-WROOM-32 sin radar, y opción `--chip` en `tools/provision`.
 
 ### Cambiado
 
 - El dispositivo virtual dice "cierre inválido" en lugar de "checksum inválido": las tramas del LD2450 no tienen checksum.
+- Las notas del protocolo del LD2450 quedan contrastadas con el PDF oficial V1.03: 10 tramas por segundo, comandos válidos solo en modo configuración y cambios que toman efecto al reiniciar el radar.
 - El dispositivo virtual informa el arranque en frío como `power_on`, igual que el firmware y el contrato.
+- El nodo no intenta conectarse al broker mientras el Wi-Fi no tiene IP: el log ya no se llena de `Host is unreachable` al arrancar ni cuando se cae el Wi-Fi.
 - El roadmap pone el servidor de la flota antes que el firmware y suma una fase para AWS IoT Core.

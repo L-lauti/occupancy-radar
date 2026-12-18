@@ -1,0 +1,30 @@
+# Perfil de la placa de pruebas: un ESP32-WROOM-32 (ESP32 clásico) sin radar, para probar en el banco la
+# conexión con el servidor y la OTA mientras no está el ESP32-C3. No es una configuración de producción.
+# Se aplica después de sdkconfig.defaults y compila en otra carpeta:
+#
+#   idf.py -B build-esp32 -D IDF_TARGET=esp32 -D SDKCONFIG=build-esp32/sdkconfig \
+#          -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.esp32-pruebas" build
+
+CONFIG_IDF_TARGET="esp32"
+
+# Sin firma: en el ESP32 clásico la verificación RSA de las apps firmadas necesita la revisión v3.0 o
+# posterior (ESP32_REV_MIN_FULL >= 300 en ESP-IDF) y la placa de pruebas es v1.0. El resto de la OTA se
+# prueba igual: encabezado, sha256, avance, autotest y rollback. La firma se prueba con el ESP32-C3.
+# CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT is not set
+
+# Consola por la UART0, que en la placa va al chip USB-serie.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+
+# Sin radar: el autotest de la OTA no pide tramas. Para probar el rollback se compila con 20.
+CONFIG_RADAR_NODE_OTA_SELFTEST_RADAR_FRAMES=0
+
+# UART1 del radar en GPIO16 y GPIO17, libres en el WROOM-32 (en un WROVER son de la PSRAM).
+CONFIG_RADAR_NODE_LD2450_RX_GPIO=16
+CONFIG_RADAR_NODE_LD2450_TX_GPIO=17
+
+# LED azul en GPIO2 y prende con nivel alto, como en las placas de desarrollo más comunes.
+CONFIG_RADAR_NODE_LED_GPIO=2
+# CONFIG_RADAR_NODE_LED_ACTIVE_LOW is not set
+
+# Los 8,5 dBm son por un problema del Super Mini; el WROOM-32 usa 20 dBm, la potencia de fábrica.
+CONFIG_NET_WIFI_MAX_TX_POWER=80

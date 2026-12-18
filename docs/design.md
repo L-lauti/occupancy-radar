@@ -15,8 +15,9 @@ El proyecto es autónomo: no usa Home Assistant ni ESPHome.
 | Componente | Notas |
 |---|---|
 | ESP32-C3 Super Mini | RISC-V de un núcleo, 400 KB de SRAM, 4 MB de flash, Wi-Fi 4 + BLE 5, sin PSRAM. Consola por el USB-Serial-JTAG integrado. |
-| HLK-LD2450 | Alimentación de 5 V, lógica UART de 3,3 V, 256000 baudios 8N1, hasta 3 objetivos, unas 10 tramas/s. |
+| HLK-LD2450 | Alimentación de 5 V, lógica UART de 3,3 V, 256000 baudios 8N1, hasta 3 objetivos, 10 tramas/s. |
 | Raspberry Pi 4B 4 GB | Servidor del backend. También sirve como simulador de tramas por su UART de 3,3 V (GPIO14 TX / GPIO15 RX). |
+| ESP32-WROOM-32 (placa de pruebas) | ESP32 clásico revisión v1.0, 4 MB de flash. Sirve para probar Wi-Fi, MQTT y OTA sin el radar ([más abajo](#placa-de-pruebas-esp32-sin-radar)). No es el nodo. |
 | ESP32-3248S035C (opcional, fase 7) | ESP32 clásico con pantalla táctil capacitiva de 3,5", sin PSRAM. Nodo de visualización local. |
 
 Gabinete: "LD2450 presence radar ESP32-C3 case (corner mount)" de MakerWorld. Imprimir la revisión con agujeros de ventilación traseros. Los cables van soldados directamente a los pads del C3.
@@ -42,18 +43,19 @@ Gabinete: "LD2450 presence radar ESP32-C3 case (corner mount)" de MakerWorld. Im
 
 ## Notas sobre el protocolo del LD2450
 
-Lo que sigue está contrastado con dos implementaciones independientes que funcionan con el radar: el componente `ld2450` de ESPHome y el crate de Rust `ld2450-proto` 0.2.0. Falta compararlo con el PDF oficial del protocolo serie (V1.03) y con el radar real; lo que todavía es dudoso está marcado.
+Lo que sigue está contrastado con el PDF oficial del protocolo serie de Hi-Link (V1.03) y con dos implementaciones independientes que funcionan con el radar: el componente `ld2450` de ESPHome y el crate de Rust `ld2450-proto` 0.2.0. Falta compararlo con el radar real; lo que todavía es dudoso está marcado.
 
 - Trama de reporte, 30 bytes: encabezado `AA FF 03 00`, tres objetivos de 8 bytes, cierre `55 CC`. **No tiene checksum.**
 - Cada objetivo, en little-endian: x (mm), y (mm), velocidad (cm/s), resolución de distancia (uint16, mm).
 - Particularidad del signo en x, y y velocidad: con el MSB en 1 el valor es positivo, con el MSB en 0 es negativo; la magnitud es `raw & 0x7FFF`. Ejemplo de ESPHome: `0E 03 B1 86 10 00 40 01` es x = −782 mm, y = 1713 mm, velocidad = −16 cm/s, resolución = 320 mm.
 - Un objetivo con x = 0 e y = 0 es un lugar vacío.
-- Por confirmar con el radar: qué signo de la velocidad corresponde a acercarse, y si manda unas 10 tramas por segundo.
+- El radar manda 10 tramas por segundo. El PDF no dice qué signo de la velocidad corresponde a acercarse: queda por confirmar con el radar.
 - Trama de comando: encabezado `FD FC FB FA`, longitud uint16 (palabra de comando + valor), palabra de comando uint16, valor, cierre `04 03 02 01`.
-- ACK: misma forma; la palabra de comando es `command | 0x0100` y después viene un estado uint16 (0 = aceptado) y los datos de respuesta. La versión de firmware llega como tipo uint16, versión mayor uint16 y menor uint32, y se muestra como ESPHome: `2.04.23022511`.
+- ACK: misma forma; la palabra de comando es `command | 0x0100` y después viene un estado uint16 (0 = aceptado) y los datos de respuesta. La versión de firmware llega como tipo uint16, versión mayor uint16 y menor uint32, y se muestra como ESPHome: `2.04.23022511`. Habilitar configuración responde además la versión del protocolo (0x0001) y el tamaño del buffer (0x0040).
 - Comandos: habilitar configuración `0x00FF` (valor 1), terminar configuración `0x00FE`, un solo objetivo `0x0080`, varios objetivos `0x0090`, consultar modo de seguimiento `0x0091`, versión de firmware `0x00A0`, configurar baudios `0x00A1` (índice: 5 = 115200, 7 = 256000), reset de fábrica `0x00A2`, reinicio `0x00A3`, Bluetooth `0x00A4` (valor 1 encendido, 0 apagado), MAC `0x00A5`, consultar filtro de zonas `0x00C1`, configurar filtro de zonas `0x00C2` (26 bytes). Todos los valores son uint16 little-endian.
-- Los comandos van entre "habilitar configuración" y "terminar configuración", como hace ESPHome. Falta ver si el radar sigue mandando reportes mientras tanto; la tarea del firmware los procesa igual.
-- ESPHome reinicia el radar después de cambiar el Bluetooth, los baudios o hacer el reset de fábrica, así que lo más probable es que esos cambios recién tomen efecto con el reinicio.
+- Los comandos van entre "habilitar configuración" y "terminar configuración": según el PDF, cualquier otro comando que no venga después de habilitar la configuración es inválido, y al terminarla el radar vuelve al modo de trabajo. Eso sugiere que mientras tanto no manda reportes, pero el PDF no lo dice; la tarea del firmware los procesa igual.
+- Los cambios de Bluetooth y de baudios se guardan aunque se corte la luz y, como el reset de fábrica, toman efecto recién al reiniciar el radar (lo dice el PDF, y ESPHome lo reinicia después de cada uno). El filtro de zonas también se guarda, pero se aplica enseguida.
+- La respuesta de la MAC no está clara: el texto del PDF dice un byte de tipo (0x00) y 3 bytes de MAC, pero el ejemplo trae largo 10, o sea 6 bytes de MAC. El firmware no la usa y el simulador la acepta sin datos; queda por ver con el radar.
 - Seguridad: el Bluetooth del radar se desactiva durante el aprovisionamiento, porque con él cualquiera cerca puede reconfigurarlo con la app del fabricante.
 
 ### Consecuencia de no tener checksum
@@ -97,11 +99,25 @@ docs/                arquitectura, diseño, mqtt-api, seguridad, tests, requisit
 - La tarea `radar` es la única que toca la UART1 y el parser: lee de a 64 bytes con un timeout de 50 ms, deja el último reporte en una cola de un elemento (`xQueueOverwrite`) que los demás leen sin bloquear, y cuenta tramas válidas e inválidas, bytes descartados y silencios del radar (más de 2 s sin tramas). Al arrancar le pide la versión de firmware; si el radar no contesta, lo avisa en el log con los pines a revisar. Los pedidos de otras tareas (reiniciar el radar, apagar su Bluetooth) le llegan por una cola, así que nunca hay dos tareas escribiendo en la UART.
 - Hasta que llegue el componente `occupancy` (fase 3), la tarea `publisher` cuenta los objetivos que reporta el radar y publica `count_changed` cuando el conteo nuevo se sostiene 300 ms. También manda la telemetría (2 Hz), el diagnóstico (al conectarse y cada 30 s) y los mensajes de log remotos, con un límite de 10 seguidos y uno cada 6 s.
 - `seq` se reserva en NVS de a bloques de 100 para no escribir la flash en cada evento: después de un reinicio salta al bloque siguiente. El servidor solo necesita que crezca.
-- Red: Wi-Fi en modo estación con potencia máxima configurable (por defecto 8,5 dBm, ver [Problemas conocidos](#problemas-conocidos)). El Wi-Fi y la conexión con el broker reintentan con backoff exponencial y jitter (de 1 s a 60 s); MQTT reintenta enseguida cuando vuelve la IP. El reloj se pone en hora por SNTP; hasta entonces los mensajes salen sin `ts`.
+- Red: Wi-Fi en modo estación con potencia máxima configurable (por defecto 8,5 dBm, ver [Problemas conocidos](#problemas-conocidos)). El Wi-Fi y la conexión con el broker reintentan con backoff exponencial y jitter (de 1 s a 60 s); MQTT reintenta enseguida cuando vuelve la IP y no lo intenta mientras no haya IP ([ver abajo](#mqtt-espera-la-ip)). El reloj se pone en hora por SNTP; hasta entonces los mensajes salen sin `ts`.
 - Credenciales: el id, el broker, la CA, el certificado, la clave y el Wi-Fi se leen de la partición NVS `certs`, que graba [`tools/provision`](../tools/provision/README.md). Sin credenciales, el nodo sigue leyendo el radar y lo avisa en el log. En el primer arranque de cada aprovisionamiento apaga el Bluetooth del radar.
 - Comandos: `reboot` guarda el id del comando en NVS, publica `status` offline con motivo `reboot` y confirma `done` después de reconectarse; `identify` hace parpadear el LED (GPIO8, configurable); `radar_reset` reinicia el radar por la UART; `ota` actualiza el firmware (ver [OTA](#ota)). Mientras dura una OTA, los demás comandos responden `failed`.
 - Identidad del dispositivo: `device_id = "occ-" + últimos 3 bytes de la MAC, en hexadecimal`.
 - Tabla de particiones para 4 MB: nvs, otadata, phy_init, ota_0, ota_1, una partición NVS dedicada a los certificados y una partición LittleFS para la cola de eventos. Tamaños y justificación en el [ADR 0002](decisions/0002-flash-partition-layout.md).
+
+### MQTT espera la IP
+
+> **Para explicar:** el nodo no intenta conectarse al broker hasta que el Wi-Fi tiene IP. Se encontró probando la placa de pruebas.
+
+**Qué pasaba.** Al arrancar, el Wi-Fi tarda unos segundos en conectarse y conseguir IP, pero el cliente MQTT arrancaba enseguida. Sin IP no hay ruta hacia el broker, así que cada intento fallaba con `Host is unreachable`, y el backoff lo repetía tres o cuatro veces hasta que llegaba la IP. Se conectaba igual, pero el log quedaba lleno de errores que no eran problemas reales. Lo mismo pasaba cada vez que se caía el Wi-Fi.
+
+**Qué cambió** (`components/mqtt_link/mqtt_link.c`):
+
+1. `mqtt_link_start()` prepara el cliente, pero solo lo arranca si ya hay IP. Si no, el log dice `wait_ip=1` y lo arranca el evento de IP (`IP_EVENT_STA_GOT_IP`) cuando llega.
+2. Si se corta la conexión y no hay IP, no se programan reintentos (`mqtt_wait_ip` en el log). Cuando vuelve la IP, se reconecta en el momento.
+3. Con IP, todo sigue igual: si el broker no contesta, se reintenta con backoff y jitter.
+
+**Por qué importa.** Ahora un error de conexión en el log siempre es un problema real: el broker caído, un certificado mal o un firewall. Además, el nodo no gasta intentos de TLS, que piden memoria, cuando ya se sabe que van a fallar. Un detalle: el arranque puede venir de dos lados a la vez (el arranque del firmware y el evento de IP), así que un flag atómico (`start_once()`) asegura que el cliente arranque una sola vez.
 
 ## Lógica de ocupación
 
@@ -146,7 +162,7 @@ Los payloads son JSON con `v` (versión del esquema), `ts` y `seq` cuando corres
 El contrato (comando, respuestas y textos) está en [mqtt-api.md](mqtt-api.md#actualización-de-firmware-ota). En el firmware:
 
 1. El comando `ota` trae versión, URL, sha256 y tamaño. Antes de aceptarlo, el nodo controla que la versión sea distinta de la suya, que la URL sea `https://`, que el sha256 tenga 64 dígitos hexadecimales y que el tamaño entre en el slot libre. Guarda el id del comando, la versión pedida y la actual en la NVS (namespace `ota`) y responde `accepted`.
-2. Una tarea aparte descarga con `esp_http_client`, verificando el certificado del servidor con la misma CA que usa para el broker. Lee primero los 112 bytes del encabezado y controla que la imagen sea una app para el ESP32-C3, del proyecto `radar-node` y de la versión pedida. Solo entonces llama a `esp_ota_begin()`, que borra el slot.
+2. Una tarea aparte descarga con `esp_http_client`, verificando el certificado del servidor con la misma CA que usa para el broker. Lee primero los 112 bytes del encabezado y controla que la imagen sea una app para el mismo chip (el ESP32-C3 en el nodo), del proyecto `radar-node` y de la versión pedida. Solo entonces llama a `esp_ota_begin()`, que borra el slot.
 3. Escribe con `esp_ota_write()`, calcula el sha256 de lo que llega y responde `in_progress` de a 10 % (de 10 a 90).
 4. Al final compara el sha256 con el del comando y llama a `esp_ota_end()`, que valida la imagen y verifica su firma con la clave de la app que está corriendo ([ADR 0004](decisions/0004-firma-de-imagenes-sin-efuses.md)). Si algo falla, responde `failed` con el motivo, borra lo guardado y sigue con la versión actual.
 5. Elige el slot nuevo para arrancar, responde `in_progress` 100, publica `status` offline con motivo `ota` y reinicia.
@@ -158,7 +174,7 @@ Se usa `esp_http_client` con `esp_ota_ops` en lugar de `esp_https_ota`. Con la A
 
 Riesgos que hay que medir en la placa:
 
-- Durante la descarga hay dos sesiones TLS abiertas a la vez, la de MQTT y la de HTTPS. Si falta memoria, la opción es `CONFIG_MBEDTLS_DYNAMIC_BUFFER`, que achica los buffers de mbedTLS a cambio de más trabajo para el heap.
+- Durante la descarga hay dos sesiones TLS abiertas a la vez, la de MQTT y la de HTTPS. Si falta memoria, la opción es `CONFIG_MBEDTLS_DYNAMIC_BUFFER`, que achica los buffers de mbedTLS a cambio de más trabajo para el heap. En la placa de pruebas (ESP32 clásico, que tiene más RAM que el C3) el heap libre bajó de unos 150 KB a 85 KB durante la descarga; en el C3 queda por medir.
 - La verificación del nombre del servidor cuando la URL usa una IP: el certificado de la Pi tiene que traer esa IP entre sus nombres (`SERVER_HOSTS`, igual que para el broker).
 
 ## Backend (Raspberry Pi)
@@ -206,3 +222,30 @@ Riesgos que hay que medir en la placa:
 ESP-IDF v5.5.7 corre de forma nativa en Windows (instalado con el ESP-IDF Installation Manager, EIM), Linux y macOS. En Windows se compila y se flashea por el puerto COM de la placa (USB-Serial-JTAG); no hace falta WSL ni usbipd. El CI compila en Linux dentro del contenedor `espressif/idf:v5.5.7`.
 
 El build sale sin firmar. Para que una placa acepte OTA, la primera grabación se hace con la imagen firmada (`python -m tools.firmware flash`) y no con `idf.py flash` ([ADR 0004](decisions/0004-firma-de-imagenes-sin-efuses.md)).
+
+### Placa de pruebas: ESP32 sin radar
+
+Mientras no está el C3, un ESP32-WROOM-32 sirve para probar el camino de red de punta a punta: Wi-Fi, MQTT con TLS mutuo, comandos y OTA con su rollback. El perfil `firmware/radar-node/sdkconfig.esp32-pruebas` se suma a `sdkconfig.defaults` y compila en otra carpeta, sin tocar el build del nodo:
+
+```sh
+cd firmware/radar-node
+idf.py -B build-esp32 -D IDF_TARGET=esp32 -D SDKCONFIG=build-esp32/sdkconfig \
+  -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.esp32-pruebas" build
+```
+
+Qué cambia respecto del nodo:
+
+- La consola va por la UART0 (el chip USB-serie de la placa), el radar por GPIO16/17 y el LED en GPIO2.
+- El autotest de la OTA no exige tramas del radar. Para probar el rollback se compila otra imagen con `CONFIG_RADAR_NODE_OTA_SELFTEST_RADAR_FRAMES=20`: sin radar no pasa el autotest y la placa vuelve sola a la versión anterior.
+- La potencia de Wi-Fi queda en 20 dBm; el límite de 8,5 dBm es por los problemas de algunos lotes del Super Mini.
+- El ESP32 clásico no tiene sensor de temperatura, así que el diagnóstico manda `temp_c` en `null`.
+- **Las imágenes no van firmadas.** En el ESP32 clásico, ESP-IDF solo permite verificar la firma RSA de la app con la revisión v3.0 o posterior del chip, y la placa de pruebas es v1.0. La firma ([ADR 0004](decisions/0004-firma-de-imagenes-sin-efuses.md)) se prueba en el C3.
+
+La primera grabación se hace con esptool desde la carpeta del build (en el ESP32 clásico el bootloader va en 0x1000), después se aprovisiona con `--chip esp32` ([tools/provision](../tools/provision/README.md)) y desde ahí las versiones nuevas llegan por OTA desde la página:
+
+```sh
+cd build-esp32
+python -m esptool --chip esp32 -p COM3 write-flash "@flash_args"
+```
+
+Para las OTA se sube `build-esp32/radar-node.bin`. El nodo rechaza una imagen con su misma versión, y la versión sale de `git describe`: para probar dos builds del mismo commit, se compila cada uno con su `-D PROJECT_VER=...`.

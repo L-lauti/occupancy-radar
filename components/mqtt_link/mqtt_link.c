@@ -1,6 +1,7 @@
 #include "mqtt_link.h"
 
 #include <inttypes.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,6 +15,7 @@
 #include "freertos/task.h"
 #include "mqtt_client.h"
 #include "mqtt_msg.h"
+#include "net.h"
 
 /* Lo que puede acumularse en la cola de esp-mqtt sin conexión. La cola persistente llega en la fase 4. */
 #define OUTBOX_LIMIT_BYTES (16 * 1024)
@@ -37,6 +39,19 @@ static uint32_t s_connects;
 static esp_timer_handle_t s_retry_timer;
 static backoff_t s_backoff;
 
+/*
+ * Solo se intenta conectar con el broker si hay IP.
+ *
+ * esp_mqtt_client_start() intenta conectarse en el momento. Si se llama antes de que el Wi-Fi tenga
+ * IP, el intento falla con "Host is unreachable", y cada reintento del backoff vuelve a fallar hasta
+ * que llega la IP: errores en el log que no dicen nada. Por eso:
+ * - el cliente arranca recién con la primera IP (o en mqtt_link_start, si ya la había);
+ * - sin IP no se programan reintentos: cuando vuelve la IP, on_got_ip() reconecta en el momento.
+ * Así, un error de conexión en el log siempre es un problema real (broker caído, certificado,
+ * firewall) y no la carrera normal del arranque.
+ */
+static atomic_bool s_started;
+
 static void log_error(const esp_mqtt_event_t *event)
 {
     const esp_mqtt_error_codes_t *e = event->error_handle;
@@ -56,16 +71,33 @@ static void log_error(const esp_mqtt_event_t *event)
     }
 }
 
+/* Llama a esp_mqtt_client_start() una sola vez, venga del arranque o de la primera IP. */
+static void start_once(void)
+{
+    if (atomic_exchange(&s_started, true)) {
+        return;
+    }
+    const esp_err_t err = esp_mqtt_client_start(s_client);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "mqtt_start_failed err=%s", esp_err_to_name(err));
+        atomic_store(&s_started, false); /* se vuelve a intentar con la próxima IP */
+    }
+}
+
 static void retry_cb(void *arg)
 {
     (void)arg;
-    if (!s_stopping) {
+    if (!s_stopping && net_is_connected()) {
         esp_mqtt_client_reconnect(s_client);
     }
 }
 
 static void schedule_retry(void)
 {
+    if (!net_is_connected()) {
+        ESP_LOGI(TAG, "mqtt_wait_ip");
+        return;
+    }
     const uint32_t delay_ms = backoff_next(&s_backoff, esp_random());
     esp_timer_stop(s_retry_timer); /* por si ya había uno programado */
     if (esp_timer_start_once(s_retry_timer, (uint64_t)delay_ms * 1000) == ESP_OK) {
@@ -80,6 +112,10 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     (void)id;
     (void)data;
     if (s_stopping || s_connected) {
+        return;
+    }
+    if (!atomic_load(&s_started)) {
+        start_once(); /* primera IP desde el arranque */
         return;
     }
     /* Si la conexión con el broker se cayó por el Wi-Fi, no tiene sentido esperar el resto del backoff. */
@@ -184,8 +220,13 @@ esp_err_t mqtt_link_start(const mqtt_link_config_t *config)
     ESP_RETURN_ON_FALSE(s_client != NULL, ESP_FAIL, TAG, "client init");
     ESP_RETURN_ON_ERROR(esp_mqtt_client_register_event(s_client, ESP_EVENT_ANY_ID, on_event, NULL), TAG, "events");
     ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_got_ip, NULL), TAG, "ip event");
-    ESP_RETURN_ON_ERROR(esp_mqtt_client_start(s_client), TAG, "start");
-    ESP_LOGI(TAG, "mqtt_start host=%s port=%u client_id=%s", config->host, config->port, s_device_id);
+    /* El handler ya está registrado: si la IP llega justo ahora, start_once() evita arrancar dos veces. */
+    const bool has_ip = net_is_connected();
+    ESP_LOGI(TAG, "mqtt_start host=%s port=%u client_id=%s wait_ip=%d", config->host, config->port, s_device_id,
+             !has_ip);
+    if (has_ip) {
+        start_once();
+    }
     return ESP_OK;
 }
 
@@ -227,8 +268,10 @@ esp_err_t mqtt_link_go_offline(const char *reason, TickType_t timeout)
     ESP_LOGI(TAG, "mqtt_offline reason=%s msg_id=%d flushed=%d", reason, msg_id, flushed);
     s_stopping = true;
     esp_timer_stop(s_retry_timer);
-    esp_mqtt_client_disconnect(s_client);
-    esp_mqtt_client_stop(s_client);
+    if (atomic_load(&s_started)) { /* sin IP desde el arranque, el cliente nunca arrancó */
+        esp_mqtt_client_disconnect(s_client);
+        esp_mqtt_client_stop(s_client);
+    }
     s_connected = false;
     return msg_id >= 0 && flushed ? ESP_OK : ESP_ERR_TIMEOUT;
 }
