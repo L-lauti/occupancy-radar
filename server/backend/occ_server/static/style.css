@@ -31,6 +31,8 @@
   --warning: #fbb315;
   --serious: #f18a59;
   --critical: #dc3c3d;
+  /* Fondo de los botones que confirman algo que no se puede deshacer: texto blanco a 6:1. */
+  --critical-fill: #b8292a;
   --hover: rgba(16, 18, 22, 0.04);
   --radius: 22px;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -85,6 +87,8 @@ h2 { font-size: 1.1rem; }
 h3 { font-size: 0.95rem; }
 p { margin: 0 0 12px; }
 .muted { color: var(--ink-2); }
+.nowrap { white-space: nowrap; }
+.sub { font-size: 0.8rem; color: var(--ink-2); }
 .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.9em; }
 .num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .spacer { flex: 1; }
@@ -160,9 +164,28 @@ p { margin: 0 0 12px; }
 .card > h3 { margin: 22px 0 10px; }
 .card > .toolbar + .toolbar { margin-top: 10px; }
 .card > header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-.grid-2 { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; align-items: start; }
-.grid-2 > .card { margin-bottom: 18px; }
-@media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; gap: 0; } }
+/* Detalle de un dispositivo: dos columnas que apilan sus tarjetas cada una por su lado, sin dejar huecos.
+   La última de cada columna (.fill) se estira para que las dos terminen a la misma altura, y lo que se
+   estira es su lista, que muestra más renglones en lugar de dejar la tarjeta vacía abajo. */
+.detail-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; margin-bottom: 18px; }
+.detail-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.detail-col > .card { margin-bottom: 0; }
+.detail-col > .card.fill { flex: 1 1 auto; display: flex; flex-direction: column; }
+.card.fill > .scroll { flex: 1 1 0; min-height: 260px; max-height: none; }
+/* En pantallas chicas queda una sola columna; el orden lo dan las clases order-N. */
+@media (max-width: 960px) {
+  .detail-grid { display: flex; flex-direction: column; gap: 18px; }
+  .detail-col { display: contents; }
+  .card.fill > .scroll { flex: none; min-height: 0; max-height: 340px; }
+  .order-1 { order: 1; }
+  .order-2 { order: 2; }
+  .order-3 { order: 3; }
+  .order-4 { order: 4; }
+  .order-5 { order: 5; }
+}
+/* Subtítulo de una tarjeta con un botón a la derecha. */
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 22px 0 10px; }
+.section-head h3 { margin: 0; }
 
 /* Resumen de la flota */
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; margin-bottom: 26px; }
@@ -280,6 +303,8 @@ button.secondary { background: var(--surface-2); color: var(--ink); border-color
 button.secondary:hover { background: var(--grid); filter: none; }
 button.danger { background: transparent; color: var(--ink); border-color: var(--critical); }
 button.danger:hover { background: var(--hover); filter: none; }
+button.danger-solid { background: var(--critical-fill); color: #ffffff; }
+button.small { padding: 5px 14px; font-size: 0.82rem; }
 button.link { background: none; border: none; color: var(--ink-2); padding: 0; font-weight: 500; text-decoration: underline; }
 .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 input, select {
@@ -311,6 +336,7 @@ label small { font-weight: 400; }
 .dialog::backdrop { background: rgba(10, 12, 14, 0.35); backdrop-filter: blur(4px); }
 .dialog h2 { font-size: 1.3rem; margin-bottom: 8px; }
 .dialog input { width: 100%; }
+.dialog.confirm p { margin: 0 0 18px; color: var(--ink-2); }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 20; }

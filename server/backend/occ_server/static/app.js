@@ -108,6 +108,13 @@ function fmtDateTime(ts) {
   return ts ? dateTimeFmt.format(new Date(ts * 1000)) : "–";
 }
 
+// La hora sola si es de hoy; si no, también la fecha.
+function fmtWhen(ts) {
+  if (!ts) return "–";
+  const date = new Date(ts * 1000);
+  return date.toDateString() === new Date().toDateString() ? timeFmt.format(date) : dateTimeFmt.format(date);
+}
+
 function fmtAgo(ts) {
   if (!ts) return "nunca";
   const sec = Math.max(0, Math.round(Date.now() / 1000 - ts));
@@ -218,6 +225,26 @@ async function run(action, okMessage) {
   }
 }
 
+// Confirmación con un diálogo de la página en lugar del confirm() del navegador. El foco arranca en
+// «Cancelar», y Esc también cancela.
+function confirmDialog({ title, text, confirmLabel, danger = false }) {
+  return new Promise((resolve) => {
+    let answer = false;
+    const dialog = h("dialog", { class: "dialog confirm", "aria-labelledby": "confirm-title" },
+      h("h2", { id: "confirm-title", text: title }),
+      h("p", { text }),
+      h("div", { class: "actions" },
+        h("button", { type: "button", class: "secondary", text: "Cancelar", onclick: () => dialog.close() }),
+        h("button", {
+          type: "button", class: danger ? "danger-solid" : null, text: confirmLabel,
+          onclick: () => { answer = true; dialog.close(); },
+        })));
+    dialog.addEventListener("close", () => { dialog.remove(); resolve(answer); });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
 // --- datos en vivo ----------------------------------------------------------------------------------
 
 // Al abrir la página el buffer está vacío: se arma con los cambios de ocupación que guardó el servidor,
@@ -291,6 +318,9 @@ function onLive({ type, device, data }) {
         const others = detail.commands.filter((c) => c.id !== data.id);
         detail.commands = [data, ...others].sort((a, b) => b.created_at - a.created_at);
       }
+      break;
+    case "commands": // se borró el historial: llegan los que quedaron en curso
+      if (detail) detail.commands = data || [];
       break;
     case "alert":
       state.alerts = [data, ...state.alerts].slice(0, 200);
@@ -571,6 +601,8 @@ async function deviceView(id) {
   const targets = h("div");
   const actions = h("div", { class: "toolbar" });
   const ota = h("div", { class: "toolbar" });
+  const clearButton = h("button", { type: "button", class: "danger small", text: "Borrar historial", onclick: () => clearHistory() });
+  const historyHead = h("div", { class: "section-head" }, h("h3", { text: "Historial" }), clearButton);
   const commands = h("div", { class: "table-wrap scroll" });
   const events = h("div", { class: "table-wrap scroll" });
   const logs = h("div", { class: "table-wrap scroll" });
@@ -644,27 +676,53 @@ async function deviceView(id) {
     const button = h("button", {
       type: "button", text: "Actualizar firmware",
       disabled: !online || !cmds.includes("ota") || !compatible.length,
-      onclick: () => {
+      onclick: async () => {
         const fw = compatible.find((f) => f.sha256 === select.value);
-        if (fw && confirm(`¿Actualizar ${d.id} de ${d.fw || "?"} a ${fw.version}?`)) {
-          run(() => api(`/api/devices/${id}/ota`, { method: "POST", json: { sha256: fw.sha256 } }), "Actualización enviada");
-        }
+        if (!fw) return;
+        const ok = await confirmDialog({
+          title: "¿Actualizar el firmware?",
+          text: `${d.name || d.id} pasa de la ${d.fw || "?"} a la ${fw.version}. Se reinicia y, si la versión nueva ` +
+            "no pasa la autoverificación, vuelve sola a la anterior.",
+          confirmLabel: "Actualizar",
+        });
+        if (ok) run(() => api(`/api/devices/${id}/ota`, { method: "POST", json: { sha256: fw.sha256 } }), "Actualización enviada");
       },
     });
     ota.replaceChildren(select, button, h("a", { href: "#/firmware", class: "muted", text: "Subir firmware" }));
   }
 
+  async function clearHistory() {
+    const d = current();
+    const ok = await confirmDialog({
+      title: "¿Borrar el historial de comandos?",
+      text: `Se borran los comandos de ${d.name || d.id} que ya terminaron; los que siguen en curso quedan. ` +
+        "No se puede deshacer.",
+      confirmLabel: "Borrar historial",
+      danger: true,
+    });
+    if (!ok) return;
+    const res = await run(() => api(`/api/devices/${id}/commands`, { method: "DELETE" }));
+    if (!res) return;
+    state.detail.commands = res.kept;
+    renderCommands();
+    const left = res.kept.length;
+    toast(left ? `Historial borrado. ${left === 1 ? "Queda 1" : `Quedan ${left}`} en curso.` : "Historial borrado.");
+  }
+
   function renderCommands() {
     const list = state.detail.commands;
+    clearButton.disabled = !list.length;
+    clearButton.title = list.length ? "" : "No hay comandos en el historial";
     commands.replaceChildren(list.length
       ? h("table", {},
-        h("thead", {}, h("tr", {}, ["Hora", "Comando", "Estado", "Detalle", "Usuario"].map((t) => h("th", { text: t })))),
+        h("thead", {}, h("tr", {}, ["Hora y usuario", "Comando", "Estado", "Detalle"].map((t) => h("th", { text: t })))),
         h("tbody", {}, list.map((c) => h("tr", {},
-          h("td", { class: "muted", text: fmtDateTime(c.created_at) }),
+          h("td", { class: "nowrap" },
+            h("div", { class: "muted", title: fmtDateTime(c.created_at), text: fmtWhen(c.created_at) }),
+            h("div", { class: "sub", text: c.user })),
           h("td", { text: c.cmd === "ota" ? `${COMMAND_LABELS.ota} a ${c.args.version}` : (COMMAND_LABELS[c.cmd] || c.cmd) }),
           h("td", {}, commandStatus(c)),
           h("td", { text: c.detail || "" }),
-          h("td", { class: "muted", text: c.user }),
         ))))
       : h("p", { class: "muted", text: "Todavía no se mandó ningún comando." }));
   }
@@ -703,20 +761,22 @@ async function deviceView(id) {
       h("div", { class: "media" }, deviceImage(dev.type)),
       h("div", { class: "hero-info" }, title, chips, diagNote),
       count),
-    h("div", { class: "grid-2" },
-      h("div", { class: "card" },
-        h("header", {}, h("h2", { text: "Campo del radar" }), h("span", { class: "muted", text: "vista desde arriba · LD2450: ±60°, hasta 6 m" })),
-        radar.node,
-        h("details", { class: "table-view", open: true }, h("summary", { text: "Objetivos como tabla" }), targets)),
-      h("div", {},
-        h("div", { class: "card" },
+    // Dos columnas que se apilan cada una por su lado, sin huecos entre tarjetas; la última de cada
+    // columna se estira hasta el final. En pantallas chicas queda una sola, en el orden de order-N.
+    h("div", { class: "detail-grid" },
+      h("div", { class: "detail-col" },
+        h("div", { class: "card order-1" },
+          h("header", {}, h("h2", { text: "Campo del radar" }), h("span", { class: "muted", text: "vista desde arriba · LD2450: ±60°, hasta 6 m" })),
+          radar.node,
+          h("details", { class: "table-view", open: true }, h("summary", { text: "Objetivos como tabla" }), targets)),
+        h("div", { class: "card fill order-4" }, h("h2", { text: "Logs" }), logs)),
+      h("div", { class: "detail-col" },
+        h("div", { class: "card order-2" },
           h("header", {}, h("h2", { text: "Ocupación" }), h("span", { class: "muted", text: "últimos 5 minutos" })),
           history.node,
           h("details", { class: "table-view" }, h("summary", { text: "Ver como tabla" }), history.table)),
-        h("div", { class: "card" }, h("h2", { text: "Comandos" }), actions, ota, h("h3", { text: "Historial" }), commands))),
-    h("div", { class: "grid-2" },
-      h("div", { class: "card" }, h("h2", { text: "Logs" }), logs),
-      h("div", { class: "card" }, h("h2", { text: "Eventos" }), events)));
+        h("div", { class: "card order-3" }, h("h2", { text: "Comandos" }), actions, ota, historyHead, commands),
+        h("div", { class: "card fill order-5" }, h("h2", { text: "Eventos" }), events))));
 
   renderHead();
   renderLive();
@@ -739,7 +799,7 @@ async function deviceView(id) {
         renderLive();
       } else if (type === "telemetry") renderLive();
       else if (type === "diag") renderDiag();
-      else if (type === "command") renderCommands();
+      else if (type === "command" || type === "commands") renderCommands();
       else if (type === "event") renderEvents();
       else if (type === "log") renderLogs();
     },
@@ -752,9 +812,13 @@ function backLink() {
 }
 
 async function removeDevice(dev) {
-  const ok = confirm(
-    `¿Dar de baja ${dev.id}? Se borran su historial y sus datos. Si sigue encendido, el broker lo deja conectarse ` +
-    "(todavía no hay revocación de certificados), pero sus mensajes se descartan.");
+  const ok = await confirmDialog({
+    title: `¿Dar de baja ${dev.name || dev.id}?`,
+    text: `Se borran el historial y los datos de ${dev.id}. Si sigue encendido, el broker lo deja conectarse ` +
+      "(todavía no hay revocación de certificados), pero sus mensajes se descartan.",
+    confirmLabel: "Dar de baja",
+    danger: true,
+  });
   if (!ok) return;
   const res = await run(() => api(`/api/devices/${dev.id}`, { method: "DELETE" }), `${dev.id} dado de baja`);
   if (res) {
@@ -959,7 +1023,14 @@ async function firmwareView() {
           h("td", {}, h("button", {
             type: "button", class: "link", text: "Borrar",
             onclick: async () => {
-              if (!confirm(`¿Borrar el firmware ${f.version}?`)) return;
+              const ok = await confirmDialog({
+                title: `¿Borrar el firmware ${f.version}?`,
+                text: `Se borra la imagen de ${f.project} ${f.version} (${f.chip}). Para volver a ofrecerla ` +
+                  "hay que subirla de nuevo.",
+                confirmLabel: "Borrar firmware",
+                danger: true,
+              });
+              if (!ok) return;
               if (await run(() => api(`/api/firmware/${f.sha256}`, { method: "DELETE" }), "Firmware borrado")) {
                 state.firmware = state.firmware.filter((x) => x.sha256 !== f.sha256);
                 render();

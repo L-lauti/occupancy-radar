@@ -236,6 +236,20 @@ def build_api(settings: config.Settings) -> APIRouter:
     async def commands(device_id: str, user: UserDep, r: RedisDep) -> list[dict[str, Any]]:
         return await store.list_commands(r, device_id)
 
+    @api.delete("/devices/{device_id}/commands")
+    async def clear_commands(device_id: str, user: UserDep, r: RedisDep) -> dict[str, Any]:
+        await _device_or_404(r, device_id)
+        now = time.time()
+        deleted, kept = await store.clear_commands(r, device_id, now)
+        if deleted:
+            log.info("%s borró el historial de comandos de %s (%d)", user, device_id, deleted)
+            amount = "1 comando" if deleted == 1 else f"{deleted} comandos"
+            await store.add_alert(
+                r, device_id, "info", f"{user} borró el historial de comandos de {device_id} ({amount}).", now
+            )
+        await store.publish_live(r, "commands", device_id, kept)
+        return {"deleted": deleted, "kept": kept}
+
     async def _send(
         request: Request, r: store.Redis, dev: dict[str, Any], cmd: str, args: dict[str, Any], user: str
     ) -> dict[str, Any]:

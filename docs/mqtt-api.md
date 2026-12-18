@@ -179,5 +179,5 @@ Mientras dura la OTA, los demás comandos responden `failed` ("hay una actualiza
 | Última telemetría | `telemetry:{id}` | 30 s |
 | Último diagnóstico | `diag:{id}` | hasta el siguiente |
 | Eventos y logs | streams `events:{id}`, `logs:{id}` | últimos 1000 de cada uno |
-| Comandos | `commands:{id}` y `command:{cmd_id}` | últimos 50, durante 30 días |
+| Comandos | `commands:{id}` y `command:{cmd_id}` | últimos 50, durante 30 días, o hasta que alguien borra el historial |
 | Alertas de toda la flota | stream `alerts` | últimas 1000 |

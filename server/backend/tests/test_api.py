@@ -171,6 +171,37 @@ def test_commands_go_out_only_to_connected_devices(
     assert (cmd["status"], cmd["user"]) == ("done", "lauti")
 
 
+def test_clearing_history_keeps_commands_in_progress(
+    logged: TestClient, redis_server: fakeredis.FakeServer
+) -> None:
+    device_id, _ = _add_device(logged)
+    _online(redis_server, device_id)
+
+    def send(cmd: str) -> str:
+        res = logged.post(f"/api/devices/{device_id}/commands", json={"cmd": cmd})
+        assert res.status_code == 200, res.text
+        return res.json()["id"]
+
+    done = send("identify")
+    _ingest(redis_server, device_id, "cmd/ack", {"v": 1, "id": done, "status": "done"})
+    forgotten = send("radar_reset")  # nunca contestó
+    raw = FakeAsyncRedis(server=redis_server, decode_responses=True)
+    rec = json.loads(asyncio.run(raw.get(f"command:{forgotten}")))
+    rec["updated_at"] -= store.COMMAND_ACTIVE_FOR + 1
+    asyncio.run(raw.set(f"command:{forgotten}", json.dumps(rec)))
+    pending = send("reboot")  # todavía puede contestar
+
+    res = logged.delete(f"/api/devices/{device_id}/commands")
+    assert res.status_code == 200, res.text
+    assert res.json()["deleted"] == 2
+    assert [c["id"] for c in res.json()["kept"]] == [pending]
+    assert [c["id"] for c in logged.get(f"/api/devices/{device_id}/commands").json()] == [pending]
+    assert asyncio.run(raw.exists(f"command:{done}", f"command:{forgotten}")) == 0
+    alerts = [a["message"] for a in logged.get("/api/alerts").json()]
+    assert f"lauti borró el historial de comandos de {device_id} (2 comandos)." in alerts
+    assert logged.delete("/api/devices/occ-nada00/commands").status_code == 404
+
+
 def test_no_commands_to_a_device_that_went_silent(
     logged: TestClient, redis_server: fakeredis.FakeServer, publisher: FakePublisher
 ) -> None:

@@ -35,6 +35,7 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 - Imágenes de la app firmadas con RSA-3072, sin secure boot por hardware ni eFuses (ADR 0004).
 - `tools/firmware`: crea la clave de firma fuera del repositorio, firma y verifica la imagen del build y graba la primera app firmada en una placa nueva.
 - Perfil `sdkconfig.esp32-pruebas` para probar Wi-Fi, MQTT y OTA con un ESP32-WROOM-32 sin radar, y opción `--chip` en `tools/provision`.
+- Botón para borrar el historial de comandos de un dispositivo, con confirmación. Quedan los comandos que siguen en curso, para no perder, por ejemplo, el resultado de una OTA, y se registra una alerta con el usuario.
 
 ### Cambiado
 
@@ -43,6 +44,8 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 - El dispositivo virtual informa el arranque en frío como `power_on`, igual que el firmware y el contrato.
 - El nodo no intenta conectarse al broker mientras el Wi-Fi no tiene IP: el log ya no se llena de `Host is unreachable` al arrancar ni cuando se cae el Wi-Fi.
 - El roadmap pone el servidor de la flota antes que el firmware y suma una fase para AWS IoT Core.
+- El detalle de un dispositivo arma dos columnas que se apilan cada una por su lado: los logs quedan debajo del radar, sin el hueco que dejaba la columna de los comandos. El historial de comandos muestra la hora y el usuario juntos.
+- Las confirmaciones (dar de baja, actualizar el firmware, borrar un firmware o el historial) usan un diálogo de la página en lugar del `confirm()` del navegador.
 
 ### Corregido
 
