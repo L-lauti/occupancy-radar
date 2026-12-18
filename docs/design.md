@@ -18,7 +18,6 @@ El proyecto es autónomo: no usa Home Assistant ni ESPHome.
 | HLK-LD2450 | Alimentación de 5 V, lógica UART de 3,3 V, 256000 baudios 8N1, hasta 3 objetivos, 10 tramas/s. |
 | Raspberry Pi 4B 4 GB | Servidor del backend. También sirve como simulador de tramas por su UART de 3,3 V (GPIO14 TX / GPIO15 RX). |
 | ESP32-WROOM-32 (placa de pruebas) | ESP32 clásico revisión v1.0, 4 MB de flash. Sirve para probar Wi-Fi, MQTT y OTA sin el radar ([más abajo](#placa-de-pruebas-esp32-sin-radar)). No es el nodo. |
-| ESP32-3248S035C (opcional, fase 7) | ESP32 clásico con pantalla táctil capacitiva de 3,5", sin PSRAM. Nodo de visualización local. |
 
 Gabinete: "LD2450 presence radar ESP32-C3 case (corner mount)" de MakerWorld. Imprimir la revisión con agujeros de ventilación traseros. Los cables van soldados directamente a los pads del C3.
 
@@ -67,8 +66,6 @@ El parser descarta las tramas con el cierre o el largo mal y se resincroniza, pe
 ```
 LD2450 --UART--> nodo radar ESP32-C3 --MQTT/mTLS--> Raspberry Pi 4B (Docker Compose)
                  (cola de eventos en LittleFS)      mosquitto | redis | ingest | api + dashboard + OTA
-                                                        ^
-                nodo con pantalla ESP32-3248S035C --MQTT/mTLS (fase 7)
 ```
 
 ## Estructura del repositorio
@@ -76,7 +73,6 @@ LD2450 --UART--> nodo radar ESP32-C3 --MQTT/mTLS--> Raspberry Pi 4B (Docker Comp
 ```
 firmware/
   radar-node/        app ESP-IDF para el ESP32-C3
-  display-node/      app ESP-IDF para el ESP32-3248S035C (fase 7)
 components/          componentes ESP-IDF compartidos
   ld2450/            parser + armado de comandos, sin dependencias de ESP-IDF (se prueba en la PC)
   occupancy/         filtrado, antirrebote, zonas, conteo (lógica pura)
@@ -205,7 +201,7 @@ Riesgos que hay que medir en la placa:
 
 ## CI (GitHub Actions)
 
-- Build del firmware con una versión fija de ESP-IDF (esp32c3; esp32 para el nodo con pantalla).
+- Build del firmware con una versión fija de ESP-IDF (esp32c3).
 - Tests unitarios en la PC, ruff y pytest, build de Docker Compose.
 - Escaneo de secretos (gitleaks).
 - Con cada tag: adjuntar los binarios al release. La firma se hace localmente.
