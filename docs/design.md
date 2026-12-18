@@ -1,6 +1,6 @@
 # Diseño
 
-Diseño objetivo de todas las fases del [roadmap](../ROADMAP.md). Lo que ya está construido se describe en [architecture.md](architecture.md); las reglas de trabajo están en [CONTRIBUTING.md](../CONTRIBUTING.md).
+Diseño objetivo de todas las fases del [roadmap](../ROADMAP.md). Lo que ya está construido se describe en [architecture.md](architecture.md).
 
 ## Resumen
 
@@ -246,9 +246,9 @@ Riesgos que hay que medir en la placa:
 ## Documentación
 
 - README: presentación, video o GIF de demo, diagrama de arquitectura, inicio rápido, limitaciones.
-- `docs/requirements.md` y `docs/riesgos.md`: IDs de requisitos, análisis de riesgos y trazabilidad a los tests, inspirados en las prácticas de IEC 62304 e ISO 14971. No es una declaración de cumplimiento.
+- `docs/requirements.md` y `docs/riesgos.md`: IDs de requisitos, análisis de riesgos y trazabilidad a los tests.
 - ADRs en `docs/decisions/` para las decisiones clave (ESP-IDF en lugar de Arduino, mTLS, Redis, diseño de la cola).
-- Fuera de alcance, dicho con honestidad: Ethernet, LTE, certificación médica. El código de red pasa por `esp_netif`, así que más adelante se podría agregar una interfaz Ethernet.
+- Fuera de alcance, dicho con honestidad: Ethernet y LTE. El código de red pasa por `esp_netif`, así que más adelante se podría agregar una interfaz Ethernet.
 
 ## Compilar y flashear
 
