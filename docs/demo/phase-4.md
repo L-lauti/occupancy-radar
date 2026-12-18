@@ -36,7 +36,7 @@ La prueba del broker detenido, paso a paso, está en [docs/testing.md](../testin
 - [x] Componente `event_queue` con 20 tests en la PC (con UBSan; en el CI también con ASan)
 - [x] El firmware compila para el ESP32-C3 (61 % del slot) y para la placa de pruebas, sin warnings
 - [x] `tools/faults` revisa los eventos guardados en Redis
-- [ ] Broker detenido 10 minutos con la placa de pruebas, sin eventos perdidos ni repetidos
+- [x] Broker detenido 10 minutos con la placa de pruebas, sin eventos perdidos ni repetidos: 48 eventos, 42 esperaron en la cola hasta 631 s (18/12/2026, [resultado](../testing.md#broker-detenido-10-minutos))
 - [ ] Lo mismo con un corte de energía en el medio
 
 ## Configuración remota

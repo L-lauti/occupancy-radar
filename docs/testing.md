@@ -90,6 +90,14 @@ Se hace con la placa de pruebas (perfil `sdkconfig.esp32-pruebas`), que trae el 
 
 Variante con corte de energía: desenchufar el nodo durante el paso 3 y volver a enchufarlo. Al arrancar, la consola dice cuántos eventos recuperó de la flash (`eventq_open recovered=...`). El resultado tiene que ser el mismo: los eventos confirmados después del último `ack` guardado se vuelven a mandar y el servidor descarta la copia.
 
-| Fecha | Placa | Firmware | Resultado |
-|---|---|---|---|
-| | ESP32-WROOM-32 v1.0 (pruebas) | | pendiente |
+| Fecha | Placa | Firmware | Prueba | Resultado |
+|---|---|---|---|---|
+| 18/12/2026 | ESP32-WROOM-32 v1.0 (pruebas) | 0.4.0-esp32.1-cola | Broker detenido 10 min 8 s | OK: 48 eventos (seq 1307 a 1354), 42 esperaron en la cola hasta 631 s, ninguno perdido ni repetido |
+| | ESP32-WROOM-32 v1.0 (pruebas) | | Corte de energía con el broker detenido | pendiente |
+
+Detalles de la prueba del 18/12/2026:
+
+- La placa se actualizó por OTA desde el servidor (28 s) y la primera vez formateó la partición `eventq`, que nunca se había usado.
+- Al volver el broker, el nodo se reconectó a los 13 s y mandó los 42 eventos de la cola. La ingesta se reconectó 16 s después que el nodo (espera hasta 30 s entre intentos): mientras tanto el broker le guardó los eventos, porque su sesión es persistente (`clean_session=False`) y mosquitto guarda las sesiones en disco. La ingesta no descartó ningún repetido: no hizo falta reenviar nada.
+- Después de la prueba: `queue_len` 0, `dropped` 0, sin reinicios y con un mínimo de 124 KB de heap libre.
+- En esa versión, la consola solo mostraba `eventq len=...` con el broker conectado; desde la siguiente, el largo de la cola también se muestra sin broker.

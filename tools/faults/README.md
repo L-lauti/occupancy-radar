@@ -25,14 +25,14 @@ También acepta lo que devuelve la API (`GET /api/devices/{id}/events?limit=500`
 | `--from-seq` | Solo los eventos desde ese `seq`. |
 | `--late` | Desde cuántos segundos entre `ts` y `rx` (la hora en que llegó al servidor) un evento cuenta como tarde. Por defecto 5. |
 
-Sale con 0 si está todo bien, 1 si falta, se repite o está fuera de orden algún evento, o si no hay eventos en el rango, y 2 si el archivo no se entiende. Así se ve la salida (los números son de ejemplo):
+Sale con 0 si está todo bien, 1 si falta, se repite o está fuera de orden algún evento, o si no hay eventos en el rango, y 2 si el archivo no se entiende. Esta es la salida de la prueba del broker detenido 10 minutos del 18/12/2026, con `--since` en la hora en que se detuvo el broker:
 
 ```
-eventos: 63, seq 1203 a 1265
+eventos: 48, seq 1307 a 1354
 faltan: 0
 repetidos: 0
 fuera de orden: 0
-llegaron tarde: 40, generados entre las 15:02:11 y las 15:11:41, hasta 598 s después
+llegaron tarde: 42, generados entre las 16:44:46 y las 16:54:54, hasta 631 s después
 OK: no se perdió ni se repitió ningún evento
 ```
 
