@@ -21,7 +21,7 @@ También acepta lo que devuelve la API (`GET /api/devices/{id}/events?limit=500`
 
 | Opción | Para qué |
 |---|---|
-| `--since` | Solo los eventos con `ts` (la hora del nodo, en segundos epoch) desde ese valor. Sirve para no mirar los de pruebas anteriores. |
+| `--since` | Solo los eventos con `ts` (la hora del nodo, en segundos epoch) desde ese valor. Sirve para no mirar los de pruebas anteriores. Los que el nodo generó antes de tener hora no traen `ts`: entran si su `seq` es posterior al primer evento del rango. |
 | `--from-seq` | Solo los eventos desde ese `seq`. |
 | `--late` | Desde cuántos segundos entre `ts` y `rx` (la hora en que llegó al servidor) un evento cuenta como tarde. Por defecto 5. |
 
