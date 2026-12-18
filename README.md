@@ -21,15 +21,16 @@ Es un proyecto de portfolio: muestra de punta a punta cómo se arma un dispositi
 ## Cómo funciona
 
 ```mermaid
-flowchart LR
-    radar["Radar LD2450"] -- UART --> nodo["Nodo ESP32-C3"]
-    subgraph pi["Raspberry Pi 4B (Docker)"]
-        broker["Broker MQTT"] --> ingesta["Ingesta y alertas"] --> redis[("Redis")]
-        redis --> web["API y página web"]
+flowchart TB
+    nodo["Nodo ESP32-C3 con radar LD2450"]
+    subgraph pi["Raspberry Pi 4B con Docker"]
+        direction LR
+        broker["Broker MQTT"] --> ingesta["Ingesta y alertas<br/>(datos en Redis)"] --> web["API y página web"]
     end
-    nodo -- "MQTT con TLS mutuo" --> broker
-    web -- "Firmware por HTTPS" --> nodo
-    navegador["Navegador"] -- HTTPS --> web
+    navegador["Navegador"]
+    nodo -- "MQTT con TLS mutuo" --> pi
+    pi -- "Firmware por HTTPS" --> nodo
+    navegador -- HTTPS --> pi
 ```
 
 1. El nodo lee el radar 10 veces por segundo y calcula cuántas personas hay.
