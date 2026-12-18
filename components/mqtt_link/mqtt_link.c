@@ -17,7 +17,10 @@
 #include "mqtt_msg.h"
 #include "net.h"
 
-/* Lo que puede acumularse en la cola de esp-mqtt sin conexión. La cola persistente llega en la fase 4. */
+/*
+ * Lo que puede acumularse en la cola de esp-mqtt sin conexión. Los eventos no pasan por acá: los guarda la
+ * cola persistente de la app (event_queue) y se publican de a pocos, solo con conexión.
+ */
 #define OUTBOX_LIMIT_BYTES (16 * 1024)
 #define KEEPALIVE_S 30
 
@@ -31,6 +34,7 @@ static char *s_online_payload;
 static char *s_will_payload;
 static mqtt_link_cmd_cb_t s_on_cmd;
 static mqtt_link_connect_cb_t s_on_connect;
+static mqtt_link_published_cb_t s_on_published;
 static volatile bool s_connected;
 static volatile bool s_stopping;
 static uint32_t s_connects;
@@ -165,6 +169,11 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
             s_on_cmd(event->data, (size_t)event->data_len);
         }
         break;
+    case MQTT_EVENT_PUBLISHED:
+        if (s_on_published != NULL) {
+            s_on_published(event->msg_id);
+        }
+        break;
     case MQTT_EVENT_ERROR:
         log_error(event);
         break;
@@ -191,6 +200,7 @@ esp_err_t mqtt_link_start(const mqtt_link_config_t *config)
     ESP_RETURN_ON_FALSE(s_online_payload != NULL && s_will_payload != NULL, ESP_ERR_NO_MEM, TAG, "payloads");
     s_on_cmd = config->on_cmd;
     s_on_connect = config->on_connect;
+    s_on_published = config->on_published;
 
     const esp_mqtt_client_config_t mqtt_cfg = {
         .broker =

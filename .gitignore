@@ -34,6 +34,7 @@ tools/virtual_device/out/
 # ESP-IDF
 # ---------------------------------------------------------------------------
 build/
+build-esp32/
 sdkconfig
 sdkconfig.old
 managed_components/

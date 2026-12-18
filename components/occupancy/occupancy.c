@@ -376,13 +376,16 @@ void occupancy_update(occupancy_t *occ, const ld2450_report_t *report, int64_t n
 
     uint8_t raw = 0;
     uint8_t zone_raw[OCCUPANCY_MAX_ZONES] = {0};
+    /* occupancy_init() ya rechaza más zonas que OCCUPANCY_MAX_ZONES; el tope explícito es para que el compilador lo
+     * sepa (con -O2 avisa de una escritura fuera de zone_raw) y por si alguien cambia esa validación. */
+    const size_t n_zones = occ->cfg.n_zones < OCCUPANCY_MAX_ZONES ? occ->cfg.n_zones : OCCUPANCY_MAX_ZONES;
     for (int t = 0; t < OCCUPANCY_MAX_TRACKS; ++t) {
         const occupancy_track_t *tr = &occ->tracks[t];
         if (tr->state != TRACK_CONFIRMED) {
             continue;
         }
         raw++;
-        for (size_t i = 0; i < occ->cfg.n_zones; ++i) {
+        for (size_t i = 0; i < n_zones; ++i) {
             if (tr->areas & (1u << i)) {
                 zone_raw[i]++;
             }
@@ -398,7 +401,7 @@ void occupancy_update(occupancy_t *occ, const ld2450_report_t *report, int64_t n
     if (settle(&occ->count, raw, now_ms, occ->cfg.settle_ms, &prev)) {
         push_event(out, (occupancy_event_t){.type = OCCUPANCY_EVENT_COUNT, .count = raw, .prev = prev});
     }
-    for (size_t i = 0; i < occ->cfg.n_zones; ++i) {
+    for (size_t i = 0; i < n_zones; ++i) {
         if (occ->cfg.zones[i].kind == OCCUPANCY_ZONE_AREA &&
             settle(&occ->zones[i], zone_raw[i], now_ms, occ->cfg.settle_ms, &prev)) {
             push_event(out, (occupancy_event_t){

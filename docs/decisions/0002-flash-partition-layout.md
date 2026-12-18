@@ -23,7 +23,7 @@ Tabla: [`firmware/radar-node/partitions.csv`](../../firmware/radar-node/partitio
 | `ota_0` | app / ota_0 | 0x20000 | 1792 KB | Slot A de la app. |
 | `ota_1` | app / ota_1 | 0x1E0000 | 1792 KB | Slot B de la app. |
 | `coredump` | data / coredump | 0x3A0000 | 64 KB | Core dump en formato ELF de la última falla, que se sube en la fase 4. |
-| `eventq` | data / littlefs | 0x3B0000 | 320 KB | Cola de eventos persistente (fase 4). A unos 200 bytes por evento, entran bastante más de mil eventos. |
+| `eventq` | data / littlefs | 0x3B0000 | 320 KB | Cola de eventos persistente (fase 4). Entran unos 1700 eventos ([ADR 0005](0005-cola-de-eventos.md)). |
 
 Dos slots OTA iguales y **sin partición factory**: una imagen factory ocuparía otros 1,75 MB, y el rollback ya lo resuelven los dos slots junto con el rollback de apps del bootloader (fase 2).
 

@@ -126,6 +126,14 @@ menu "radar-node"
             help
                 Velocidad de fábrica del LD2450. Si se cambia en el radar, hay que cambiarla acá.
 
+        config RADAR_NODE_FAKE_RADAR
+            bool "Radar simulado (solo para la placa de pruebas)"
+            default n
+            help
+                En lugar de leer el LD2450, el nodo inventa una persona que entra, se queda y sale
+                cada 30 segundos: dos eventos por ciclo. Sirve para probar los eventos y la cola en
+                una placa sin radar. Nunca en un nodo instalado, porque los conteos son falsos.
+
     endmenu
 
 endmenu

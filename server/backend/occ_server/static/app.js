@@ -267,12 +267,13 @@ function confirmDialog({ title, text, confirmLabel, danger = false }) {
 const isCounted = (t) => t.counted !== false;
 
 // Al abrir la página el buffer está vacío: se arma con los cambios de ocupación que guardó el servidor,
-// para que el gráfico muestre los últimos minutos y no solo lo que llegó desde que se abrió.
+// para que el gráfico muestre los últimos minutos y no solo lo que llegó desde que se abrió. Va la hora del
+// nodo (`ts`): un evento que esperó en la cola del nodo mientras no había broker llega tarde, pero pasó antes.
 function seedHistory(id, events) {
   const cutoff = Date.now() / 1000 - HISTORY_SECONDS;
   const changes = events
     .filter((e) => e.type === "count_changed")
-    .map((e) => ({ t: e.rx || e.ts, count: e.count, prev: e.prev }))
+    .map((e) => ({ t: e.ts || e.rx, count: e.count, prev: e.prev }))
     .sort((a, b) => a.t - b.t);
   const before = changes.filter((c) => c.t < cutoff).pop();
   const inside = changes.filter((c) => c.t >= cutoff);

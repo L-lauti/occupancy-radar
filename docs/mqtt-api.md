@@ -105,7 +105,9 @@ El servidor guarda solo la última telemetría de cada dispositivo, durante 30 s
 
 Los tres los genera la lógica de ocupación, que pide que un cambio se sostenga 300 ms antes de mandarlo: un conteo que va y vuelve en una trama no genera eventos. Las áreas y la línea solo existen si se configuraron (`Ocupacion` en el menuconfig).
 
-`seq` crece de a uno y sobrevive a los reinicios. Con QoS 1 el broker puede entregar un evento más de una vez, así que el servidor descarta los repetidos por `(id, seq)` y recuerda los últimos 5000 de cada dispositivo. El historial de la página se arma con estos eventos.
+`seq` crece de a uno, sin saltos, y sobrevive a los reinicios: un hueco quiere decir que se perdió un evento. Con QoS 1 el broker puede entregar un evento más de una vez, y el nodo vuelve a mandar los que no le confirmaron después de reconectarse o de un corte de energía, así que el servidor descarta los repetidos por `(id, seq)` y recuerda los últimos 5000 de cada dispositivo. El historial de la página se arma con estos eventos.
+
+Los eventos esperan en la cola persistente del nodo mientras no hay broker ([ADR 0005](decisions/0005-cola-de-eventos.md)) y llegan después, en orden: `ts` es la hora en que pasó y `rx` (lo agrega el servidor) la hora en que llegó.
 
 ### `diag`
 
@@ -122,7 +124,7 @@ Los tres los genera la lógica de ocupación, que pide que un cambio se sostenga
 | `heap_min` | heap libre mínimo desde el arranque, bytes | por debajo de 20 000; se normaliza en 30 000 |
 | `temp_c` | temperatura interna del chip, °C; `null` si no se pudo leer o el chip no tiene sensor | desde 75; se normaliza en 70 |
 | `queue_len` | eventos esperando en la cola persistente | |
-| `dropped` | eventos descartados porque se llenó la cola, contador desde el arranque | cada vez que aumenta |
+| `dropped` | eventos perdidos desde el arranque: se llenó la cola o no se pudo escribir la flash | cada vez que aumenta |
 
 Los umbrales tienen histéresis para que un valor que oscila en el borde no genere una alerta por mensaje.
 

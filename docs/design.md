@@ -97,8 +97,8 @@ docs/                arquitectura, diseño, mqtt-api, seguridad, tests, requisit
 - ESP-IDF v5.5.7, fijado en el CI (`.github/workflows/ci.yml`), en el README y en este archivo; se cambian juntos. C11. Los componentes exponen APIs pequeñas y fáciles de testear.
 - Tareas: `radar` → `publisher` (que corre la lógica de `occupancy`), más `commands` y la tarea propia de esp-mqtt. Watchdog de tareas habilitado. Nada bloqueante dentro de los callbacks: el de MQTT solo valida el comando y lo encola.
 - La tarea `radar` es la única que toca la UART1 y el parser: lee de a 64 bytes con un timeout de 50 ms, deja el último reporte en una cola de un elemento (`xQueueOverwrite`) que los demás leen sin bloquear, encola todos los reportes para la lógica de ocupación (16, un segundo y medio; si se llena se pierde el más viejo y se cuenta en `overruns`) y cuenta tramas válidas e inválidas, bytes descartados y silencios del radar (más de 2 s sin tramas). Al arrancar le pide la versión de firmware; si el radar no contesta, lo avisa en el log con los pines a revisar. Los pedidos de otras tareas (reiniciar el radar, apagar su Bluetooth) le llegan por una cola, así que nunca hay dos tareas escribiendo en la UART.
-- La tarea `publisher` saca cada 100 ms los reportes encolados, los pasa por la [lógica de ocupación](#lógica-de-ocupación) con la hora en que llegaron y publica sus eventos (`count_changed`, `zone_changed`, `line_crossed`). También manda la telemetría (2 Hz), el diagnóstico (al conectarse y cada 30 s, junto con los contadores de la lógica en la consola) y los mensajes de log remotos, con un límite de 10 seguidos y uno cada 6 s.
-- `seq` se reserva en NVS de a bloques de 100 para no escribir la flash en cada evento: después de un reinicio salta al bloque siguiente. El servidor solo necesita que crezca.
+- La tarea `publisher` saca cada 100 ms los reportes encolados, los pasa por la [lógica de ocupación](#lógica-de-ocupación) con la hora en que llegaron y guarda sus eventos (`count_changed`, `zone_changed`, `line_crossed`) en la [cola persistente](#confiabilidad), desde donde los publica. También manda la telemetría (2 Hz), el diagnóstico (al conectarse y cada 30 s, junto con los contadores de la lógica en la consola) y los mensajes de log remotos, con un límite de 10 seguidos y uno cada 6 s.
+- `seq` crece de a uno y sin saltos, también después de un reinicio: antes de usar uno se guarda el siguiente en NVS. Un hueco en los `seq` que guardó el servidor es un evento perdido.
 - Red: Wi-Fi en modo estación con potencia máxima configurable (por defecto 8,5 dBm, ver [Problemas conocidos](#problemas-conocidos)). El Wi-Fi y la conexión con el broker reintentan con backoff exponencial y jitter (de 1 s a 60 s); MQTT reintenta enseguida cuando vuelve la IP y no lo intenta mientras no haya IP ([ver abajo](#mqtt-espera-la-ip)). El reloj se pone en hora por SNTP; hasta entonces los mensajes salen sin `ts`.
 - Credenciales: el id, el broker, la CA, el certificado, la clave y el Wi-Fi se leen de la partición NVS `certs`, que graba [`tools/provision`](../tools/provision/README.md). Sin credenciales, el nodo sigue leyendo el radar y lo avisa en el log. En el primer arranque de cada aprovisionamiento apaga el Bluetooth del radar.
 - Comandos: `reboot` guarda el id del comando en NVS, publica `status` offline con motivo `reboot` y confirma `done` después de reconectarse; `identify` hace parpadear el LED (GPIO8, configurable); `radar_reset` reinicia el radar por la UART; `ota` actualiza el firmware (ver [OTA](#ota)). Mientras dura una OTA, los demás comandos responden `failed`.
@@ -178,10 +178,13 @@ Los payloads son JSON con `v` (versión del esquema), `ts` y `seq` cuando corres
 
 ## Confiabilidad
 
-- Los eventos llevan un `seq` que crece de forma monótona y se persiste en NVS.
-- Los eventos sin confirmar o generados sin conexión se guardan en LittleFS y se vacían en orden al reconectar.
-- El servidor descarta duplicados por `(device_id, seq)`.
-- Cola acotada con política de descartar el más viejo; los eventos descartados se cuentan y se reportan en `diag`.
+La cola de eventos y sus límites están en el [ADR 0005](decisions/0005-cola-de-eventos.md).
+
+- Los eventos llevan un `seq` que crece de a uno, sin saltos, y se persiste en NVS.
+- Cada evento se guarda en LittleFS (partición `eventq`) antes de publicarse y sale de la cola recién cuando el broker lo confirma (PUBACK). Sin conexión se acumulan y, al volver, salen en orden, de a 8 sin esperar la confirmación de cada uno.
+- Entran unos 1700 eventos. Con la cola llena se descarta el archivo más viejo (unos 36 eventos); los descartados se cuentan y se reportan en `diag`.
+- Después de un corte de energía o de una reconexión pueden llegar eventos repetidos: el servidor los descarta por `(device_id, seq)`.
+- La interrupción de la UART del radar está en IRAM, para no perder bytes mientras se borra un sector de la flash.
 - Reconexión de Wi-Fi y MQTT con backoff exponencial y jitter.
 
 ## Seguridad
@@ -228,7 +231,7 @@ Riesgos que hay que medir en la placa:
 - `tools/firmware`: crear la clave de firma fuera del repositorio, firmar y verificar la imagen del build y grabar la primera app firmada en una placa nueva.
 - `tools/sim`: generador de tramas del LD2450 con escenarios (de 0 a 3 personas caminando, objetivos fantasma, ruido, tramas corruptas y truncadas). Escribe en un puerto serie (UART de la Pi o adaptador USB-UART) o en un archivo.
 - `tools/capture`: grabar tramas reales para reproducirlas en los tests.
-- `tools/faults`: detener el broker, cortar la red y una lista de verificación para el corte de energía durante una OTA.
+- `tools/faults`: revisar en Redis que, después de una falla, no falte ni se repita ningún evento. Más adelante: detener el broker, cortar la red y una lista de verificación para el corte de energía durante una OTA.
 
 ## Tests
 

@@ -37,6 +37,21 @@ Para generar más datos sin el radar se usa [`tools/sim`](../tools/sim/README.md
 
 Los escenarios se regeneran con el comando que figura en su README, y un test de Python verifica que el simulador los siga produciendo idénticos: si se cambia el simulador, hay que volver a grabarlos.
 
+## Cola de eventos
+
+`components/event_queue` usa solo stdio de C, así que el test corre en la PC sobre una carpeta temporal (`TMPDIR`). Simula los cortes de energía cerrando el archivo sin guardar el `ack`, y daña los archivos a mano. Cubre:
+
+- el orden;
+- los eventos confirmados antes y después de guardar el `ack`;
+- el reinicio;
+- el anillo que da la vuelta;
+- la cola llena;
+- el último registro cortado, un archivo truncado, un registro dañado y un `ack` dañado;
+- un corte de 1500 eventos;
+- la capacidad con el tamaño del nodo (1728 eventos de 100 caracteres).
+
+Escribe cada evento con `fsync`: en una tarjeta SD o un disco lento el test tarda varios segundos, y en un `tmpfs` (`TMPDIR=/dev/shm`) menos de uno.
+
 ## Python
 
 ```sh
@@ -48,4 +63,48 @@ ruff check . && ruff format --check . && pytest
 
 ## En el hardware
 
-La nota de demo de cada fase, en [`docs/demo/`](demo/), lista lo que hay que verificar en una placa real. Las pruebas de fallas (broker caído, Wi-Fi caído, corte de energía durante una OTA, radar desconectado) se registran aquí a partir de la fase 8.
+La nota de demo de cada fase, en [`docs/demo/`](demo/), lista lo que hay que verificar en una placa real.
+
+## Fallas
+
+Las pruebas de fallas se registran aquí. Las que faltan (Wi-Fi caído, corte de energía durante una OTA, radar desconectado) son de la fase 8.
+
+### Broker detenido 10 minutos
+
+Lo que verifica: que los eventos generados sin broker esperan en la cola del nodo y llegan después, sin que falte ni se repita ninguno ([ADR 0005](decisions/0005-cola-de-eventos.md)).
+
+Se hace con la placa de pruebas (perfil `sdkconfig.esp32-pruebas`), que trae el radar simulado: una persona entra y sale cada 30 s, unos 4 eventos por minuto. Durante la prueba la página no recibe datos de ningún dispositivo.
+
+1. Con el nodo conectado, anotar la hora (`date +%s`) y esperar un par de eventos.
+2. En la Pi, detener el broker: `cd ~/occupancy-radar/server && docker compose stop mosquitto`.
+3. Esperar 10 minutos. Por la consola del nodo se ve cómo crece la cola (`eventq len=...` cada 30 s).
+4. Volver a levantar el broker: `docker compose start mosquitto`. El nodo se reconecta y vacía la cola: en el `diag` siguiente `queue_len` vuelve a 0.
+5. Revisar los eventos con [`tools/faults`](../tools/faults/README.md), desde la hora del paso 1:
+
+   ```sh
+   ssh pi 'docker exec occupancy-radar-redis-1 redis-cli --json XRANGE events:<id> - +' > eventos.json
+   python -m tools.faults events eventos.json --since <hora del paso 1>
+   ```
+
+   Tiene que decir `OK`, con unos 40 eventos que llegaron tarde.
+
+Variante con corte de energía: desenchufar el nodo durante el paso 3 y volver a enchufarlo. Al arrancar, la consola dice cuántos eventos recuperó de la flash (`eventq_open recovered=...`). El resultado tiene que ser el mismo: los eventos confirmados después del último `ack` guardado se vuelven a mandar y el servidor descarta la copia.
+
+| Fecha | Placa | Firmware | Prueba | Resultado |
+|---|---|---|---|---|
+| 18/12/2026 | ESP32-WROOM-32 v1.0 (pruebas) | 0.4.0-esp32.1-cola | Broker detenido 10 min 8 s | OK: 48 eventos (seq 1307 a 1354), 42 esperaron en la cola hasta 631 s, ninguno perdido ni repetido |
+| 18/12/2026 | ESP32-WROOM-32 v1.0 (pruebas) | 0.4.0-esp32.2-cola | Corte de energía de 19 s con el broker detenido 5 min 14 s | OK: 27 eventos (seq 1694 a 1720), 12 recuperados de la flash después del corte, ninguno perdido ni repetido |
+
+Detalles de la prueba del broker detenido 10 minutos:
+
+- La placa se actualizó por OTA desde el servidor (28 s) y la primera vez formateó la partición `eventq`, que nunca se había usado.
+- Al volver el broker, el nodo se reconectó a los 13 s y mandó los 42 eventos de la cola. La ingesta se reconectó 16 s después que el nodo (espera hasta 30 s entre intentos): mientras tanto el broker le guardó los eventos, porque su sesión es persistente (`clean_session=False`) y mosquitto guarda las sesiones en disco. La ingesta no descartó ningún repetido: no hizo falta reenviar nada.
+- Después de la prueba: `queue_len` 0, `dropped` 0, sin reinicios y con un mínimo de 124 KB de heap libre.
+- En esa versión, la consola solo mostraba `eventq len=...` con el broker conectado; desde la 0.4.0-esp32.2, el largo de la cola también se muestra sin broker.
+
+Detalles de la prueba con corte de energía:
+
+- Antes, la placa se actualizó por OTA a la 0.4.0-esp32.2-cola. Al arrancar recuperó 2 eventos que el broker ya había confirmado pero cuyo `ack` todavía no estaba guardado: los volvió a mandar y la ingesta descartó las dos copias (`duplicate` en su log). Es el caso que cubre el `seq`.
+- Con el broker detenido, la cola llegó a 12 eventos y se desenchufó la placa 19 s. Arrancó con `reset=power_on`, `eventq_open recovered=12` y siguió con el `seq` siguiente (1706), sin saltos.
+- Al volver el broker, el nodo se reconectó a los 25 s y mandó los 21 eventos de la cola. Esta vez la ingesta se reconectó antes que el nodo.
+- Después de la prueba: `queue_len` 0, `dropped` 0 y un mínimo de 129 KB de heap libre. En Redis, los 421 eventos de toda la jornada (seq 1300 a 1720, con dos OTA, dos cortes del broker y el corte de energía) están completos y sin repetidos.

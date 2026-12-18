@@ -1,12 +1,15 @@
 #include "publisher.h"
 
 #include <inttypes.h>
+#include <string.h>
 
 #include "esp_check.h"
+#include "esp_littlefs.h"
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "nvs.h"
 #include "soc/soc_caps.h"
@@ -16,6 +19,7 @@
 #endif
 #include "sdkconfig.h"
 
+#include "event_queue.h"
 #include "mqtt_link.h"
 #include "mqtt_msg.h"
 #include "net.h"
@@ -29,13 +33,28 @@
 /* Un reporte más viejo que esto no se publica: el radar está callado. */
 #define FRESH_US (1000 * 1000)
 /*
- * El seq de los eventos tiene que crecer aunque el nodo se reinicie. Para no
- * escribir la flash en cada evento se reservan bloques: en la NVS queda el
- * final del bloque y, después de un reinicio, se sigue desde ahí (los números
- * que quedaron sin usar se saltean).
+ * El seq de los eventos crece aunque el nodo se reinicie, y sin saltos: el
+ * servidor descarta los repetidos y un salto parece un evento perdido. Antes
+ * de usar un número se guarda el siguiente en la NVS; al arrancar se sigue
+ * desde ahí o desde el último de la cola, el que sea mayor. La clave se llama
+ * "seq_blk" porque antes se reservaban bloques de 100: se mantiene para que
+ * una versión anterior, si vuelve por rollback, siga desde el mismo número.
  */
-#define SEQ_BLOCK 100
 #define NVS_NAMESPACE "node"
+#define NVS_SEQ_KEY "seq_blk"
+/* Cola persistente de eventos (docs/decisions/0005-cola-de-eventos.md). */
+#define EVENTQ_PARTITION "eventq"
+#define EVENTQ_DIR "/eventq"
+#define EVENTQ_FILES 48
+#define EVENTQ_FILE_BYTES 4096
+/* Eventos publicados que esperan a la vez la confirmación del broker. */
+#define WINDOW 8
+/* Confirmaciones que esperan a la tarea: las de los eventos y también las de `diag` y `status`. */
+#define ACK_QUEUE_LEN 32
+/* Si el broker no confirma nada en este tiempo, se vuelve a mandar desde el primero sin confirmar. */
+#define ACK_TIMEOUT_US (30LL * 1000 * 1000)
+/* Cada cuánto se guarda en la flash hasta dónde confirmó el broker. */
+#define SAVE_PERIOD_US (30LL * 1000 * 1000)
 #define TASK_STACK 6144
 #define TASK_PRIORITY 4
 
@@ -47,48 +66,100 @@ static occupancy_config_t s_occ_cfg; /* para los nombres de las áreas en los ev
 
 static nvs_handle_t s_nvs;
 static uint32_t s_seq;
-static uint32_t s_seq_reserved;
+/* Eventos que no se pudieron publicar cuando la cola no está (no se montó la partición). */
 static uint32_t s_dropped;
+
+/* La cola y la ventana de publicación solo las toca la tarea publisher. */
+static event_queue_t s_queue;
+static bool s_queue_ok;
+static QueueHandle_t s_acks; /* msg_id de los PUBACK, desde la tarea de esp-mqtt */
+
+typedef struct {
+    uint32_t seq;
+    int msg_id;
+    bool acked;
+} inflight_t;
+
+static inflight_t s_inflight[WINDOW]; /* en el orden de la cola: s_inflight[0] es el primero */
+static size_t s_n_inflight;
+static int64_t s_progress_us; /* la última vez que se mandó el primero o se confirmó alguno */
+static uint32_t s_drain_connects;
 #if SOC_TEMP_SENSOR_SUPPORTED
 static temperature_sensor_handle_t s_tsens;
 #endif
 
-static void seq_reserve(void)
-{
-    const uint32_t next = s_seq_reserved + SEQ_BLOCK;
-    esp_err_t err = nvs_set_u32(s_nvs, "seq_blk", next);
-    if (err == ESP_OK) {
-        err = nvs_commit(s_nvs);
-    }
-    if (err != ESP_OK) {
-        /* Se sigue igual: en el peor caso, después de un reinicio se repiten seq y el servidor descarta
-         * esos eventos como duplicados. */
-        ESP_LOGW(TAG, "seq_reserve_failed err=%s", esp_err_to_name(err));
-    }
-    s_seq_reserved = next;
-}
-
+/* Requiere queue_setup(): si la cola guardó un seq más nuevo que la NVS, se sigue desde ese. */
 static esp_err_t seq_init(void)
 {
     ESP_RETURN_ON_ERROR(nvs_open(NVS_NAMESPACE, NVS_READWRITE, &s_nvs), TAG, "nvs_open");
-    uint32_t block = 0;
-    const esp_err_t err = nvs_get_u32(s_nvs, "seq_blk", &block);
+    uint32_t next = 0;
+    const esp_err_t err = nvs_get_u32(s_nvs, NVS_SEQ_KEY, &next);
     if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
         return err;
     }
-    s_seq = block;
-    s_seq_reserved = block;
-    seq_reserve();
-    ESP_LOGI(TAG, "seq_start seq=%" PRIu32, s_seq);
+    uint32_t last = 0;
+    const bool in_queue = s_queue_ok && event_queue_last_seq(&s_queue, &last) && last >= next;
+    s_seq = in_queue ? last + 1 : next;
+    ESP_LOGI(TAG, "seq_start seq=%" PRIu32 " nvs=%" PRIu32 " from_queue=%d", s_seq, next, in_queue);
     return ESP_OK;
 }
 
 static uint32_t seq_next(void)
 {
-    if (s_seq >= s_seq_reserved) {
-        seq_reserve();
+    const uint32_t seq = s_seq++;
+    esp_err_t err = nvs_set_u32(s_nvs, NVS_SEQ_KEY, s_seq);
+    if (err == ESP_OK) {
+        err = nvs_commit(s_nvs);
     }
-    return s_seq++;
+    if (err != ESP_OK) {
+        /* Se sigue igual: el evento queda en la cola y, después de un reinicio, el seq sale de ahí. */
+        ESP_LOGW(TAG, "seq_store_failed err=%s", esp_err_to_name(err));
+    }
+    return seq;
+}
+
+/*
+ * Monta la partición `eventq` y abre la cola. Si algo falla, el nodo sigue
+ * publicando los eventos directo, como antes de la cola: sin conexión se
+ * pierden.
+ */
+static bool queue_setup(void)
+{
+    const esp_vfs_littlefs_conf_t conf = {
+        .base_path = EVENTQ_DIR,
+        .partition_label = EVENTQ_PARTITION,
+        /* La partición llega vacía de fábrica. Si después se rompe, es mejor perder lo que había en la cola
+         * que todos los eventos que siguen. */
+        .format_if_mount_failed = true,
+    };
+    const esp_err_t err = esp_vfs_littlefs_register(&conf);
+    if (err != ESP_OK) {
+        rlog(RLOG_ERROR, TAG, "no se pudo montar la cola de eventos (%s): se publican sin guardarlos",
+             esp_err_to_name(err));
+        return false;
+    }
+    const event_queue_config_t cfg = {.dir = EVENTQ_DIR, .files = EVENTQ_FILES, .file_bytes = EVENTQ_FILE_BYTES};
+    if (!event_queue_open(&s_queue, &cfg)) {
+        rlog(RLOG_ERROR, TAG, "no se pudo abrir la cola de eventos: se publican sin guardarlos");
+        return false;
+    }
+    s_acks = xQueueCreate(ACK_QUEUE_LEN, sizeof(int));
+    if (s_acks == NULL) {
+        event_queue_close(&s_queue);
+        return false;
+    }
+    event_queue_stats_t st;
+    event_queue_get_stats(&s_queue, &st);
+    size_t total = 0;
+    size_t used = 0;
+    esp_littlefs_info(EVENTQ_PARTITION, &total, &used);
+    ESP_LOGI(TAG, "eventq_open recovered=%" PRIu32 " files=%" PRIu32 " fs_used=%u fs_total=%u", st.recovered,
+             st.files, (unsigned)used, (unsigned)total);
+    if (st.recovered > 0) {
+        rlog(RLOG_INFO, TAG, "quedaron %" PRIu32 " eventos sin confirmar de antes del reinicio: salen ahora",
+             st.recovered);
+    }
+    return true;
 }
 
 /* El ESP32 clásico (la placa de pruebas) no tiene sensor de temperatura: ahí `diag` manda null. */
@@ -150,6 +221,91 @@ static void occupancy_setup(void)
              s_occ_cfg.hold_ms, s_occ_cfg.n_zones, s_occ_cfg.line.enabled);
 }
 
+/* Guarda el evento en la cola; sin cola, lo publica directo. Libera @p json. */
+static void queue_event(uint32_t seq, char *json)
+{
+    if (!s_queue_ok) {
+        publish_json("events", json, 1, true);
+        return;
+    }
+    if (json == NULL) {
+        ESP_LOGW(TAG, "payload_failed kind=events");
+        return;
+    }
+    if (!event_queue_push(&s_queue, seq, json)) {
+        /* Ya quedó contado en el `dropped` de la cola. */
+        ESP_LOGW(TAG, "eventq_push_failed seq=%" PRIu32, seq);
+    }
+    mqtt_msg_free(json);
+}
+
+/*
+ * Publica los eventos de la cola de a WINDOW, sin esperar la confirmación de
+ * cada uno, y los saca de la cola en orden a medida que el broker los
+ * confirma. Si la conexión se corta o el broker no confirma, se vuelve a
+ * mandar desde el primero sin confirmar: alguno puede llegar dos veces y el
+ * servidor descarta la copia por el seq.
+ */
+static void drain(int64_t now)
+{
+    int msg_id;
+    while (xQueueReceive(s_acks, &msg_id, 0) == pdTRUE) {
+        for (size_t i = 0; i < s_n_inflight; ++i) {
+            if (s_inflight[i].msg_id == msg_id) {
+                s_inflight[i].acked = true;
+                break;
+            }
+        }
+    }
+    size_t done = 0;
+    while (done < s_n_inflight && s_inflight[done].acked && event_queue_pop(&s_queue, s_inflight[done].seq)) {
+        ++done;
+    }
+    if (done > 0) {
+        memmove(s_inflight, s_inflight + done, (s_n_inflight - done) * sizeof(s_inflight[0]));
+        s_n_inflight -= done;
+        s_progress_us = now;
+    }
+
+    /* Se reconectó, el broker no confirma o la cola, llena, descartó lo que estaba en vuelo. */
+    const uint32_t connects = mqtt_link_connects();
+    event_queue_record_t head;
+    if (s_n_inflight > 0 && (connects != s_drain_connects || now - s_progress_us > ACK_TIMEOUT_US ||
+                             !event_queue_peek(&s_queue, 0, &head) || head.seq != s_inflight[0].seq)) {
+        ESP_LOGI(TAG, "events_resend from_seq=%" PRIu32 " inflight=%u", s_inflight[0].seq, (unsigned)s_n_inflight);
+        s_n_inflight = 0;
+    }
+    s_drain_connects = connects;
+
+    if (!mqtt_link_is_connected()) {
+        return;
+    }
+    event_queue_record_t r;
+    while (s_n_inflight < WINDOW && event_queue_peek(&s_queue, s_n_inflight, &r)) {
+        const int id = mqtt_link_publish("events", r.payload, 1, false);
+        if (id <= 0) {
+            break; /* la cola de esp-mqtt está llena o se cortó: se sigue en la próxima vuelta */
+        }
+        if (s_n_inflight == 0) {
+            s_progress_us = now;
+        }
+        s_inflight[s_n_inflight++] = (inflight_t){.seq = r.seq, .msg_id = id, .acked = false};
+    }
+}
+
+static void log_queue_stats(void)
+{
+    if (!s_queue_ok) {
+        return;
+    }
+    event_queue_stats_t st;
+    event_queue_get_stats(&s_queue, &st);
+    ESP_LOGI(TAG,
+             "eventq len=%" PRIu32 " files=%" PRIu32 " inflight=%u dropped=%" PRIu32 " recovered=%" PRIu32
+             " write_errors=%" PRIu32,
+             st.len, st.files, (unsigned)s_n_inflight, st.dropped, st.recovered, st.write_errors);
+}
+
 static void publish_event(const occupancy_event_t *ev)
 {
     const uint32_t seq = seq_next();
@@ -171,7 +327,7 @@ static void publish_event(const occupancy_event_t *ev)
         json = mqtt_msg_line_crossed(ts, seq, ev->inward);
         break;
     }
-    publish_json("events", json, 1, true);
+    queue_event(seq, json);
 }
 
 static void publish_telemetry(const ld2450_report_t *report, uint8_t counted_mask)
@@ -213,6 +369,10 @@ static void publish_diag(void)
     const bool has_rssi = net_rssi(&rssi);
     float temp = 0;
     const bool has_temp = temp_read(&temp);
+    event_queue_stats_t queue = {0};
+    if (s_queue_ok) {
+        event_queue_get_stats(&s_queue, &queue);
+    }
     const mqtt_msg_diag_t diag = {
         .fw = sysinfo_fw_version(),
         .uptime_s = (uint32_t)(esp_timer_get_time() / 1000000),
@@ -222,8 +382,8 @@ static void publish_diag(void)
         .heap_min = esp_get_minimum_free_heap_size(),
         .has_temp = has_temp,
         .temp_c = temp,
-        .queue_len = 0, /* la cola persistente llega en la fase 4 */
-        .dropped = s_dropped,
+        .queue_len = queue.len,
+        .dropped = queue.dropped + s_dropped,
     };
     publish_json("diag", mqtt_msg_diag(&diag), 1, false);
 }
@@ -236,6 +396,8 @@ static void publisher_task(void *arg)
     occupancy_result_t result = {0};
     int64_t last_telemetry = 0;
     int64_t last_diag = 0;
+    int64_t last_stats = 0;
+    int64_t last_save = 0;
     uint32_t connects_seen = 0;
     const int64_t telemetry_us = (int64_t)CONFIG_RADAR_NODE_TELEMETRY_PERIOD_MS * 1000;
     const int64_t diag_us = (int64_t)CONFIG_RADAR_NODE_DIAG_PERIOD_S * 1000000;
@@ -258,6 +420,13 @@ static void publisher_task(void *arg)
         }
         const int64_t now = esp_timer_get_time();
         const bool fresh = have_sample && now - sample.timestamp_us < FRESH_US;
+        if (s_queue_ok) {
+            drain(now);
+            if (now - last_save >= SAVE_PERIOD_US) {
+                last_save = now;
+                event_queue_save(&s_queue);
+            }
+        }
 
         if (mqtt_link_is_connected()) {
             if (fresh && now - last_telemetry >= telemetry_us) {
@@ -270,8 +439,14 @@ static void publisher_task(void *arg)
                 connects_seen = connects;
                 last_diag = now;
                 publish_diag();
-                log_occupancy_stats();
+                last_stats = 0;
             }
+        }
+        /* Los contadores van a la consola también sin broker: es cuando interesa ver crecer la cola. */
+        if (last_stats == 0 || now - last_stats >= diag_us) {
+            last_stats = now;
+            log_occupancy_stats();
+            log_queue_stats();
         }
         rlog_flush();
     }
@@ -279,6 +454,7 @@ static void publisher_task(void *arg)
 
 esp_err_t publisher_start(void)
 {
+    s_queue_ok = queue_setup();
     ESP_RETURN_ON_ERROR(seq_init(), TAG, "seq_init");
     temp_init();
     occupancy_setup();
@@ -288,7 +464,10 @@ esp_err_t publisher_start(void)
     return ESP_OK;
 }
 
-uint32_t publisher_dropped(void)
+void publisher_on_published(int msg_id)
 {
-    return s_dropped;
+    /* Si no hay lugar se pierde la confirmación: el evento sale de nuevo y el servidor descarta la copia. */
+    if (s_acks != NULL) {
+        xQueueSend(s_acks, &msg_id, 0);
+    }
 }

@@ -157,6 +157,7 @@ static bool enable_config(void)
     return command(LD2450_CMD_ENABLE_CONFIG, enable, sizeof(enable), &ack);
 }
 
+#if !CONFIG_RADAR_NODE_FAKE_RADAR
 static void query_firmware_version(void)
 {
     ld2450_ack_t ack;
@@ -174,6 +175,7 @@ static void query_firmware_version(void)
         ESP_LOGW(TAG, "end_config_failed: el radar puede quedar sin reportar hasta reiniciarlo");
     }
 }
+#endif
 
 /* Después de un reinicio el radar vuelve solo al modo normal: no hace falta cerrar la configuración. */
 static bool handle_request(radar_request_t req)
@@ -197,11 +199,59 @@ static bool handle_request(radar_request_t req)
     return true;
 }
 
+#if CONFIG_RADAR_NODE_FAKE_RADAR
+#define FAKE_PERIOD_MS 100
+#define FAKE_CYCLE_MS 30000
+#define FAKE_WALK_MS 5000
+#define FAKE_STAY_MS 10000
+#define FAKE_NEAR_MM 1000
+#define FAKE_FAR_MM 4000
+
+/*
+ * Radar simulado para la placa de pruebas (RADAR_NODE_FAKE_RADAR): una trama
+ * cada 100 ms con una persona que entra caminando desde 4 m, se queda 10 s y
+ * sale, y 10 s sin nadie. Pasa por handle_report() como una trama de verdad.
+ */
+static void fake_pump(void)
+{
+    vTaskDelay(pdMS_TO_TICKS(FAKE_PERIOD_MS));
+    const int32_t t = (int32_t)((esp_timer_get_time() / 1000) % FAKE_CYCLE_MS);
+    const int32_t span = FAKE_FAR_MM - FAKE_NEAR_MM;
+    const int16_t walk_cm_s = (int16_t)(span / 10 * 1000 / FAKE_WALK_MS);
+    ld2450_report_t report = {0};
+    int32_t y = -1;
+    int16_t speed = 0;
+    if (t < FAKE_WALK_MS) {
+        y = FAKE_FAR_MM - span * t / FAKE_WALK_MS;
+        speed = (int16_t)-walk_cm_s;
+    } else if (t < FAKE_WALK_MS + FAKE_STAY_MS) {
+        y = FAKE_NEAR_MM;
+    } else if (t < 2 * FAKE_WALK_MS + FAKE_STAY_MS) {
+        y = FAKE_NEAR_MM + span * (t - FAKE_WALK_MS - FAKE_STAY_MS) / FAKE_WALK_MS;
+        speed = walk_cm_s;
+    }
+    if (y > 0) {
+        report.targets[0] = (ld2450_target_t){.x_mm = 200, .y_mm = (int16_t)y, .speed_cm_s = speed, .resolution_mm = 360};
+        report.present_mask = 1;
+        report.count = 1;
+    }
+    s_parser.stats.reports++;
+    taskENTER_CRITICAL(&s_stats_lock);
+    s_stats.parser = s_parser.stats;
+    taskEXIT_CRITICAL(&s_stats_lock);
+    handle_report(&report);
+}
+#endif
+
 static void radar_task(void *arg)
 {
     (void)arg;
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
+#if CONFIG_RADAR_NODE_FAKE_RADAR
+    rlog(RLOG_WARNING, TAG, "radar simulado: los conteos son de prueba");
+#else
     query_firmware_version();
+#endif
 
     int64_t last_frame_us = esp_timer_get_time();
     bool silent = false;
@@ -213,7 +263,11 @@ static void radar_task(void *arg)
             xSemaphoreGive(s_req_done);
         }
         const uint32_t before = s_parser.stats.reports;
+#if CONFIG_RADAR_NODE_FAKE_RADAR
+        fake_pump();
+#else
         pump(0, NULL);
+#endif
         const int64_t now = esp_timer_get_time();
         if (s_parser.stats.reports != before) {
             if (silent) {

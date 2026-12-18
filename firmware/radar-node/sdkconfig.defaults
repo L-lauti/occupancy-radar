@@ -16,6 +16,11 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 
+# La rutina de interrupción de la UART en IRAM: mientras se escribe la flash (la cola de eventos, la NVS) el
+# caché está apagado y solo corren las interrupciones en IRAM. Borrar un sector lleva unos 45 ms y la FIFO de
+# la UART se llena en 5 ms a 256000 baudios: sin esto se perderían tramas del radar en cada evento.
+CONFIG_UART_ISR_IN_IRAM=y
+
 # Watchdog de tareas: panic (y reinicio) cuando una tarea suscripta se traba.
 CONFIG_ESP_TASK_WDT_EN=y
 CONFIG_ESP_TASK_WDT_INIT=y
