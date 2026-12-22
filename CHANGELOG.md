@@ -4,6 +4,12 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 
 ## [Sin publicar]
 
+### Agregado
+
+- Filtro de objetivos trabados: a veces el LD2450 sigue mandando, durante segundos, el último objetivo de alguien que salió por el costado, idéntico en cada trama. Un objetivo que se repite igual 3 s se ignora y deja de contarse; se cuenta en `frozen`, en el log de la lógica de ocupación. En el ESP32-C3 con el radar real se vieron objetivos así de 4 a 35 s.
+- Suavizado del punto que se muestra: la telemetría manda la posición de cada persona seguida promediada (300 ms) y con una zona muerta de 20 cm, así el punto de la página no salta cuando alguien sentado mueve una mano. El conteo sigue usando la posición del radar.
+- Opciones del menuconfig `Ocupacion` para el suavizado, la zona muerta y el tiempo de los objetivos trabados (0 los apaga).
+
 ### Corregido
 
 - Después de un rollback, el nodo quedaba reiniciándose sin parar. Con las imágenes firmadas, buscar la versión inválida al arrancar verifica su firma RSA, y eso desbordaba la pila de la tarea main (3,5 KB). Lo mismo pasaba con el autotest (4 KB) cuando fallaba y buscaba a qué versión volver. Las dos pilas pasan a 8 KB, como la tarea de la OTA, y el arranque informa cuánta pila le quedó libre (`stack_min_free`). Se encontró probando un rollback en el ESP32-C3 con el radar real.

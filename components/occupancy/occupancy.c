@@ -28,6 +28,8 @@ void occupancy_default_config(occupancy_config_t *cfg)
         .gap_ms = 500,
         .hold_ms = 2500,
         .settle_ms = 300,
+        .smooth_ms = 300,
+        .freeze_ms = 3000, /* una persona de verdad, aunque esté quieta, no se repite idéntica tanto tiempo */
         .max_range_mm = 6500, /* el radar llega a 6 m: un poco de margen */
         .half_fov_deg = 65,   /* el radar ve ±60° */
         .max_speed_cm_s = 500,
@@ -35,6 +37,7 @@ void occupancy_default_config(occupancy_config_t *cfg)
         .gate_growth_mm_s = 1500, /* una persona caminando rápido */
         .gate_max_mm = 2500,
         .margin_mm = 200,
+        .still_mm = 200,
     };
 }
 
@@ -172,6 +175,10 @@ static int start_track(occupancy_t *occ, const detection_t *det, int64_t now_ms)
                 .state = TRACK_TENTATIVE,
                 .x_mm = det->x,
                 .y_mm = det->y,
+                .shown_x_mm = det->x,
+                .shown_y_mm = det->y,
+                .smooth_x_q4 = (int32_t)det->x * 16,
+                .smooth_y_q4 = (int32_t)det->y * 16,
                 .first_ms = now_ms,
                 .last_ms = now_ms,
             };
@@ -210,6 +217,59 @@ static void take_over_held(occupancy_t *occ, int t, const bool *matched)
         occ->tracks[best].state = TRACK_FREE;
         occ->stats.handovers++;
     }
+}
+
+static int16_t round_mm(float v)
+{
+    return (int16_t)(v >= 0.0f ? v + 0.5f : v - 0.5f);
+}
+
+/*
+ * Posición que se muestra: la del radar suavizada (un promedio exponencial con constante de tiempo smooth_ms) y con
+ * una zona muerta de still_mm. Con la persona quieta, el radar igual mueve el punto unos centímetros de una trama a
+ * otra, y bastante más si mueve un brazo: el promedio saca el temblor y la zona muerta deja el punto quieto. Cuando
+ * camina, el punto la sigue still_mm más atrás. Para seguirla y contarla se usa la posición del radar, sin suavizar.
+ */
+static void smooth_position(const occupancy_t *occ, occupancy_track_t *tr, int16_t x, int16_t y, int64_t dt_ms)
+{
+    const int32_t raw_x = (int32_t)x * 16;
+    const int32_t raw_y = (int32_t)y * 16;
+    if (occ->cfg.smooth_ms == 0) {
+        tr->smooth_x_q4 = raw_x;
+        tr->smooth_y_q4 = raw_y;
+    } else if (dt_ms > 0) {
+        /* Cuanto más tiempo pasó desde la trama anterior, más pesa la nueva: no depende de la frecuencia del radar. */
+        const int64_t den = (int64_t)occ->cfg.smooth_ms + dt_ms;
+        tr->smooth_x_q4 += (int32_t)((int64_t)(raw_x - tr->smooth_x_q4) * dt_ms / den);
+        tr->smooth_y_q4 += (int32_t)((int64_t)(raw_y - tr->smooth_y_q4) * dt_ms / den);
+    }
+    const float dx = (float)tr->smooth_x_q4 / 16.0f - (float)tr->shown_x_mm;
+    const float dy = (float)tr->smooth_y_q4 / 16.0f - (float)tr->shown_y_mm;
+    const float dist = sqrtf(dx * dx + dy * dy);
+    const float still = (float)occ->cfg.still_mm;
+    if (dist > still) {
+        /* Se acerca justo lo necesario para quedar a still_mm de la suavizada. */
+        const float k = (dist - still) / dist;
+        tr->shown_x_mm = round_mm((float)tr->shown_x_mm + dx * k);
+        tr->shown_y_mm = round_mm((float)tr->shown_y_mm + dy * k);
+    }
+}
+
+/*
+ * Desde cuándo el radar repite este objetivo idéntico (posición y velocidad), comparando con todos los de la trama
+ * anterior porque puede cambiarlo de lugar en el reporte. El LD2450 a veces sigue mandando, durante segundos, el
+ * último objetivo de alguien que salió por el costado; una persona de verdad, aunque esté quieta, siempre se mueve
+ * unos milímetros.
+ */
+static int64_t repeated_since(const occupancy_t *occ, const ld2450_target_t *t, int64_t now_ms)
+{
+    for (size_t i = 0; i < LD2450_MAX_TARGETS; ++i) {
+        const occupancy_seen_t *s = &occ->seen[i];
+        if (s->present && s->x_mm == t->x_mm && s->y_mm == t->y_mm && s->speed_cm_s == t->speed_cm_s) {
+            return s->since_ms;
+        }
+    }
+    return now_ms;
 }
 
 static void update_areas(const occupancy_t *occ, occupancy_track_t *tr)
@@ -315,19 +375,29 @@ void occupancy_update(occupancy_t *occ, const ld2450_report_t *report, int64_t n
 
     detection_t dets[LD2450_MAX_TARGETS];
     size_t n = 0;
+    occupancy_seen_t seen[LD2450_MAX_TARGETS] = {0};
     for (uint8_t slot = 0; slot < LD2450_MAX_TARGETS; ++slot) {
         if (!(report->present_mask & (1u << slot))) {
             continue;
         }
         const ld2450_target_t *t = &report->targets[slot];
+        const int64_t since_ms = repeated_since(occ, t, now_ms);
+        seen[slot] = (occupancy_seen_t){
+            .present = true, .x_mm = t->x_mm, .y_mm = t->y_mm, .speed_cm_s = t->speed_cm_s, .since_ms = since_ms};
+        out->x_mm[slot] = t->x_mm;
+        out->y_mm[slot] = t->y_mm;
         if (!plausible(occ, t)) {
             occ->stats.rejected++;
         } else if (excluded(occ, t->x_mm, t->y_mm)) {
             occ->stats.excluded++;
+        } else if (occ->cfg.freeze_ms > 0 && now_ms - since_ms >= (int64_t)occ->cfg.freeze_ms) {
+            /* No se asigna a nadie: la persona que tenía se deja de ver y se vence después de hold_ms. */
+            occ->stats.frozen++;
         } else {
             dets[n++] = (detection_t){.x = t->x_mm, .y = t->y_mm, .slot = slot, .track = -1};
         }
     }
+    memcpy(occ->seen, seen, sizeof(seen));
 
     bool matched[OCCUPANCY_MAX_TRACKS] = {false};
     associate(occ, dets, n, matched, TRACK_CONFIRMED, now_ms);
@@ -335,6 +405,7 @@ void occupancy_update(occupancy_t *occ, const ld2450_report_t *report, int64_t n
     for (size_t d = 0; d < n; ++d) {
         if (dets[d].track >= 0) {
             occupancy_track_t *tr = &occ->tracks[dets[d].track];
+            smooth_position(occ, tr, dets[d].x, dets[d].y, now_ms - tr->last_ms);
             tr->x_mm = dets[d].x;
             tr->y_mm = dets[d].y;
             tr->last_ms = now_ms;
@@ -392,7 +463,13 @@ void occupancy_update(occupancy_t *occ, const ld2450_report_t *report, int64_t n
         }
     }
     for (size_t d = 0; d < n; ++d) {
-        if (dets[d].track >= 0 && occ->tracks[dets[d].track].state == TRACK_CONFIRMED) {
+        if (dets[d].track < 0) {
+            continue;
+        }
+        const occupancy_track_t *tr = &occ->tracks[dets[d].track];
+        out->x_mm[dets[d].slot] = tr->shown_x_mm;
+        out->y_mm[dets[d].slot] = tr->shown_y_mm;
+        if (tr->state == TRACK_CONFIRMED) {
             out->counted_mask |= (uint8_t)(1u << dets[d].slot);
         }
     }

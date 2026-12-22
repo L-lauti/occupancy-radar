@@ -198,6 +198,9 @@ static void occupancy_config_from_kconfig(occupancy_config_t *cfg)
     occupancy_default_config(cfg);
     cfg->confirm_ms = CONFIG_RADAR_NODE_OCC_CONFIRM_MS;
     cfg->hold_ms = CONFIG_RADAR_NODE_OCC_HOLD_MS;
+    cfg->smooth_ms = CONFIG_RADAR_NODE_OCC_SMOOTH_MS;
+    cfg->still_mm = CONFIG_RADAR_NODE_OCC_STILL_MM;
+    cfg->freeze_ms = CONFIG_RADAR_NODE_OCC_FREEZE_MS;
 }
 
 /*
@@ -213,8 +216,11 @@ static void occupancy_setup(void)
         occupancy_config_from_kconfig(&s_occ_cfg);
         occupancy_init(&s_occ, &s_occ_cfg);
     }
-    ESP_LOGI(TAG, "occupancy confirm_ms=%" PRIu32 " hold_ms=%" PRIu32 " zones=%u line=%d", s_occ_cfg.confirm_ms,
-             s_occ_cfg.hold_ms, s_occ_cfg.n_zones, s_occ_cfg.line.enabled);
+    ESP_LOGI(TAG,
+             "occupancy confirm_ms=%" PRIu32 " hold_ms=%" PRIu32 " smooth_ms=%" PRIu32 " still_mm=%u freeze_ms=%" PRIu32
+             " zones=%u line=%d",
+             s_occ_cfg.confirm_ms, s_occ_cfg.hold_ms, s_occ_cfg.smooth_ms, s_occ_cfg.still_mm, s_occ_cfg.freeze_ms,
+             s_occ_cfg.n_zones, s_occ_cfg.line.enabled);
 }
 
 /* Guarda el evento en la cola; sin cola, lo publica directo. Libera @p json. */
@@ -334,18 +340,19 @@ static void publish_event(const occupancy_event_t *ev)
     queue_event(seq, json);
 }
 
-static void publish_telemetry(const ld2450_report_t *report, uint8_t counted_mask)
+/* Los objetivos de la última trama, con la posición suavizada de los que se siguen (la que dibuja la página). */
+static void publish_telemetry(const ld2450_report_t *report, const occupancy_result_t *result)
 {
     mqtt_msg_target_t targets[LD2450_MAX_TARGETS];
     size_t n = 0;
     for (unsigned i = 0; i < LD2450_MAX_TARGETS; ++i) {
         if (report->present_mask & (1u << i)) {
             const ld2450_target_t *t = &report->targets[i];
-            targets[n++] = (mqtt_msg_target_t){.x = t->x_mm,
-                                               .y = t->y_mm,
+            targets[n++] = (mqtt_msg_target_t){.x = result->x_mm[i],
+                                               .y = result->y_mm[i],
                                                .speed = t->speed_cm_s,
                                                .res = t->resolution_mm,
-                                               .counted = (counted_mask & (1u << i)) != 0};
+                                               .counted = (result->counted_mask & (1u << i)) != 0};
         }
     }
     publish_json("telemetry", mqtt_msg_telemetry(wallclock_now(), occupancy_count(&s_occ), targets, n), 0, false);
@@ -359,11 +366,11 @@ static void log_occupancy_stats(void)
     radar_stats_t radar;
     radar_get_stats(&radar);
     ESP_LOGI(TAG,
-             "occupancy count=%u frames=%" PRIu32 " rejected=%" PRIu32 " excluded=%" PRIu32 " started=%" PRIu32
-             " confirmed=%" PRIu32 " dropped=%" PRIu32 " handovers=%" PRIu32 " line_in=%" PRIu32
+             "occupancy count=%u frames=%" PRIu32 " rejected=%" PRIu32 " excluded=%" PRIu32 " frozen=%" PRIu32
+             " started=%" PRIu32 " confirmed=%" PRIu32 " dropped=%" PRIu32 " handovers=%" PRIu32 " line_in=%" PRIu32
              " line_out=%" PRIu32 " overruns=%" PRIu32,
-             occupancy_count(&s_occ), st.frames, st.rejected, st.excluded, st.tracks_started, st.tracks_confirmed,
-             st.tracks_dropped, st.handovers, st.line_in, st.line_out, radar.overruns);
+             occupancy_count(&s_occ), st.frames, st.rejected, st.excluded, st.frozen, st.tracks_started,
+             st.tracks_confirmed, st.tracks_dropped, st.handovers, st.line_in, st.line_out, radar.overruns);
 }
 
 static void publish_diag(void)
@@ -436,7 +443,7 @@ static void publisher_task(void *arg)
         if (mqtt_link_is_connected()) {
             if (fresh && now - last_telemetry >= telemetry_us) {
                 last_telemetry = now;
-                publish_telemetry(&sample.report, result.counted_mask);
+                publish_telemetry(&sample.report, &result);
             }
             /* Un diag apenas se conecta (y en cada reconexión), después uno por periodo. */
             const uint32_t connects = mqtt_link_connects();

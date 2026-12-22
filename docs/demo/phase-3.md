@@ -30,7 +30,7 @@ En el nodo, las zonas se escriben en el menuconfig (`idf.py -C firmware/radar-no
 exclude=1300,4000,1700,4400;area:escritorio=-1000,500,1000,2500;line=-1500,1000,1500,1000
 ```
 
-Cada 30 s, junto con el diagnóstico, el nodo escribe en la consola los contadores de la lógica (`occupancy count=... rejected=... excluded=... confirmed=... handovers=...`), que sirven para ajustar los tiempos y las zonas en el lugar.
+Cada 30 s, junto con el diagnóstico, el nodo escribe en la consola los contadores de la lógica (`occupancy count=... rejected=... excluded=... frozen=... confirmed=... handovers=...`), que sirven para ajustar los tiempos y las zonas en el lugar.
 
 ## Estado
 

@@ -5,7 +5,8 @@
  * LD2450 trama a trama y decide cuántas personas hay. Sigue a cada objetivo
  * entre tramas y usa un tiempo de confirmación y otro de espera para que el
  * conteo no parpadee. Además maneja zonas (excluidas o de ocupación) y una
- * línea de paso opcional para contar entradas y salidas.
+ * línea de paso opcional para contar entradas y salidas, y suaviza la
+ * posición que se muestra de cada objetivo.
  *
  * tests/host la prueba en la PC con escenarios del simulador. El criterio está
  * en docs/design.md, "Lógica de ocupación".
@@ -66,6 +67,8 @@ typedef struct {
     uint32_t gap_ms;            /**< Hueco máximo sin verlo mientras se confirma. */
     uint32_t hold_ms;           /**< Tiempo que una persona contada sigue contada sin verse. */
     uint32_t settle_ms;         /**< Tiempo que un conteo nuevo tiene que mantenerse para generar un evento. */
+    uint32_t smooth_ms;         /**< Constante de tiempo del suavizado de la posición que se muestra; 0 no suaviza. */
+    uint32_t freeze_ms;         /**< Un objetivo que el radar repite idéntico este tiempo se ignora; 0 no lo filtra. */
     uint16_t max_range_mm;      /**< Más lejos que esto, el objetivo se descarta. */
     uint16_t half_fov_deg;      /**< Mitad del ángulo de visión aceptado; 90 o más no filtra por ángulo. */
     uint16_t max_speed_cm_s;    /**< Más rápido que esto, el objetivo se descarta. */
@@ -73,6 +76,7 @@ typedef struct {
     uint16_t gate_growth_mm_s;  /**< Cuánto crece esa distancia por segundo sin ver al objetivo. */
     uint16_t gate_max_mm;       /**< Tope de esa distancia. */
     uint16_t margin_mm;         /**< Histéresis de las áreas y de la línea de paso. */
+    uint16_t still_mm;          /**< La posición que se muestra no se mueve si la suavizada no se aleja más que esto. */
     uint8_t n_zones;
     occupancy_zone_t zones[OCCUPANCY_MAX_ZONES];
     occupancy_line_t line;
@@ -97,12 +101,19 @@ typedef struct {
     uint8_t counted_mask; /**< Bit i en 1: el objetivo i del reporte es una persona contada. */
     uint8_t n_events;
     occupancy_event_t events[OCCUPANCY_MAX_EVENTS];
+    /**
+     * Posición para mostrar del objetivo i del reporte (solo los presentes): la suavizada si se lo sigue, la del radar
+     * si no (descartado, excluido, trabado o sin lugar para seguirlo).
+     */
+    int16_t x_mm[LD2450_MAX_TARGETS];
+    int16_t y_mm[LD2450_MAX_TARGETS];
 } occupancy_result_t;
 
 typedef struct {
     uint32_t frames;           /**< Reportes procesados. */
     uint32_t rejected;         /**< Objetivos descartados por posición o velocidad imposibles. */
     uint32_t excluded;         /**< Objetivos dentro de una zona excluida. */
+    uint32_t frozen;           /**< Objetivos ignorados porque el radar los repetía idénticos (trabados). */
     uint32_t tracks_started;   /**< Objetivos nuevos. */
     uint32_t tracks_confirmed; /**< Objetivos nuevos que llegaron a contarse. */
     uint32_t tracks_dropped;   /**< Objetivos nuevos que desaparecieron antes de confirmarse. */
@@ -116,11 +127,24 @@ typedef struct {
     uint8_t state;
     int8_t side; /**< Lado de la línea de paso: 1 izquierda, -1 derecha, 0 sin definir. */
     uint8_t areas;
-    int16_t x_mm;
+    int16_t x_mm; /**< Última posición del radar: con esta se sigue y se cuenta. */
     int16_t y_mm;
+    int16_t shown_x_mm; /**< Posición que se muestra. */
+    int16_t shown_y_mm;
+    int32_t smooth_x_q4; /**< Posición suavizada, en 1/16 mm. */
+    int32_t smooth_y_q4;
     int64_t first_ms;
     int64_t last_ms;
 } occupancy_track_t;
+
+/* Un objetivo de la trama anterior y desde cuándo el radar lo repite idéntico. */
+typedef struct {
+    bool present;
+    int16_t x_mm;
+    int16_t y_mm;
+    int16_t speed_cm_s;
+    int64_t since_ms;
+} occupancy_seen_t;
 
 typedef struct {
     uint8_t value;
@@ -134,6 +158,7 @@ typedef struct {
     int32_t fov_slope_q10; /**< tan(half_fov) * 1024, o -1 si no se filtra por ángulo. */
     int64_t line_len_mm;
     occupancy_track_t tracks[OCCUPANCY_MAX_TRACKS];
+    occupancy_seen_t seen[LD2450_MAX_TARGETS];
     occupancy_settle_t count;
     occupancy_settle_t zones[OCCUPANCY_MAX_ZONES];
     occupancy_stats_t stats;
