@@ -100,6 +100,28 @@ Detalles:
 - Después de `reboot`, la placa arrancó con `reset=sw`, sin `coredump_found`, y el servidor siguió con un solo volcado y sin alertas nuevas.
 - La cola de eventos no perdió nada con la falla: 27 eventos (seq 1847 a 1873), ninguno perdido ni repetido. Los 4 que llegaron tarde (hasta 12 s) son los de la falla y el reinicio. La primera revisión con `--since` marcó un hueco falso: los eventos 1706 y 1707, de la prueba con corte de energía, no traen `ts` porque la placa todavía no tenía hora. Desde entonces, `tools/faults` ubica por su `seq` los eventos sin `ts`.
 
+### OTA y rollback en el ESP32-C3 con el radar real
+
+Lo que verifica: que una imagen firmada con otra clave se rechaza, que una buena queda instalada después del autotest, y que una que no pasa el autotest vuelve sola a la anterior y el nodo sigue andando.
+
+Se hace con el ESP32-C3 armado con el LD2450, sin radar simulado. Las imágenes de prueba son la misma compilación con otra versión (`CONFIG_APP_PROJECT_VER_FROM_CONFIG=y` y `CONFIG_APP_PROJECT_VER`), porque el nodo no acepta una OTA de la versión que ya tiene. La que tiene que fallar lleva el RX del radar en un pin libre (`CONFIG_RADAR_NODE_LD2450_RX_GPIO=10`): arranca, se conecta, pero el autotest no ve tramas. Todas se suben a la página y se mandan desde ahí, como una actualización normal.
+
+| Fecha | Placa | De → a | Prueba | Resultado |
+|---|---|---|---|---|
+| 22/12/2026 | ESP32-C3 rev v0.4 con LD2450 | 0.5.0 → imagen firmada con otra clave | firma inválida | OK: «Secure boot signature verification failed», la OTA queda en `failed` al 90 % y sigue la 0.5.0 |
+| 22/12/2026 | ESP32-C3 rev v0.4 con LD2450 | 0.5.0 → prueba 1 | imagen buena | OK: autotest aprobado a los 18,8 s del arranque y OTA en `done` |
+| 22/12/2026 | ESP32-C3 rev v0.4 con LD2450 | prueba 1 → prueba 2, sin tramas | autotest que falla | **Falla**: vuelve a la prueba 1 pero queda reiniciándose (ver abajo) |
+| 22/12/2026 | ESP32-C3 rev v0.4 con LD2450 | prueba 3 (con el arreglo) → prueba 4, sin tramas | reinicio desde la página durante el autotest | OK: vuelve a la prueba 3, informa `failed` y sigue contando |
+| 22/12/2026 | ESP32-C3 rev v0.4 con LD2450 | prueba 3 → prueba 4, sin tramas | autotest que falla | OK: `selftest_failed` («sin tramas del radar») a los 122 s, vuelve a la prueba 3, informa `failed` y sigue contando |
+
+Detalles:
+
+- Con la prueba 2, el autotest falló a los 2 minutos como tenía que fallar, pero al buscar a qué versión volver la tarea del autotest desbordó su pila (4 KB). El bootloader igual volvió a la prueba 1 (en `otadata` la prueba 2 quedó `ABORTED`, no `INVALID`), y desde ahí cada arranque terminaba en «Stack protection fault» en la tarea `main`, unas dos veces por segundo, justo después de `esp_image: Verifying image signature...`.
+- La causa: con las imágenes firmadas (`CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT`), `esp_ota_get_last_invalid_partition()` y `esp_ota_check_rollback_is_possible()` verifican la firma RSA de la otra imagen, y eso usa varios KB de pila. `ota_boot()` llama a la primera en la tarea `main` (3,5 KB por defecto) en cada arranque, para informar qué versión falló. La versión 0.5.0 tiene el mismo problema: cualquier rollback deja al nodo reiniciándose hasta que se lo graba por USB.
+- Para sacarlo del bucle se dejó el chip en el bootloader de la ROM (`esptool --after no-reset`), se leyeron `otadata` y el core dump, y se grabó por USB la prueba 3, firmada, solo en la partición de la prueba 1 (`ota_1`). La NVS y `otadata` no se tocaron. Arrancó sin falla, informó la OTA pendiente como `failed` («la versión v0.5.1-prueba.2 no arrancó bien») y volvió a conectarse.
+- El arreglo: la pila de `main` y la del autotest pasan a 8 KB, como la tarea de la OTA, que también verifica la firma. En el C3, después de verificar la firma de la imagen inválida, a `main` le quedan 4.056 bytes libres (`stack_min_free` en la línea `boot` del log).
+- Por qué no lo vio ninguna prueba anterior: el rollback solo se había probado con el dispositivo virtual ([fase 1](demo/phase-1.md)), que no verifica firmas. En la WROOM de pruebas se probaron OTAs buenas, cortes de energía y core dumps, pero nunca un autotest que falla.
+
 ### Broker detenido 10 minutos
 
 Lo que verifica: que los eventos generados sin broker esperan en la cola del nodo y llegan después, sin que falte ni se repita ninguno ([ADR 0005](decisions/0005-cola-de-eventos.md)).

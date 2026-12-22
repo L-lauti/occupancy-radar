@@ -20,7 +20,9 @@
 
 #define TASK_STACK 8192
 #define TASK_PRIORITY 2
-#define SELFTEST_STACK 4096
+/* esp_ota_check_rollback_is_possible() verifica la firma RSA de la otra imagen y con 4 KB desborda la pila
+ * (probado en el C3): igual que la tarea de la OTA, que también verifica la firma en esp_ota_end(). */
+#define SELFTEST_STACK 8192
 #define BUF_SIZE 4096
 #define HTTP_TIMEOUT_MS 15000
 /* Lecturas seguidas sin datos (cada una espera HTTP_TIMEOUT_MS) antes de dar la descarga por cortada. */
@@ -245,6 +247,8 @@ esp_err_t ota_boot(ota_selftest_fn_t checks, uint32_t timeout_s)
     atomic_store(&s_trial, trial);
 
     char invalid[OTA_CHECK_TEXT_MAX] = "";
+    /* Ojo: con las imágenes firmadas, esta llamada verifica la firma de la imagen inválida y usa varios KB de pila.
+     * Corre en la tarea main en cada arranque después de un rollback (ver CONFIG_ESP_MAIN_TASK_STACK_SIZE). */
     const esp_partition_t *bad = esp_ota_get_last_invalid_partition();
     esp_app_desc_t bad_desc;
     if (bad != NULL && esp_ota_get_partition_description(bad, &bad_desc) == ESP_OK) {
@@ -262,8 +266,11 @@ esp_err_t ota_boot(ota_selftest_fn_t checks, uint32_t timeout_s)
     };
     char detail[OTA_CHECK_DETAIL_MAX];
     const ota_check_boot_t decision = ota_check_after_boot(&in, detail, sizeof(detail));
-    ESP_LOGI(TAG, "boot partition=%s trial=%d pending=%s decision=%d", running != NULL ? running->label : "?",
-             trial, in.has_pending ? pending.target : "-", (int)decision);
+    /* Pila mínima que le quedó libre a quien llamó (la tarea main), después de verificar la firma de la imagen
+     * inválida: si se acerca a cero, hay que agrandar CONFIG_ESP_MAIN_TASK_STACK_SIZE. */
+    ESP_LOGI(TAG, "boot partition=%s trial=%d pending=%s decision=%d invalid=%s stack_min_free=%u",
+             running != NULL ? running->label : "?", trial, in.has_pending ? pending.target : "-", (int)decision,
+             invalid[0] != '\0' ? invalid : "-", (unsigned)uxTaskGetStackHighWaterMark(NULL));
 
     if (decision == OTA_CHECK_BOOT_DONE || decision == OTA_CHECK_BOOT_FAILED) {
         xSemaphoreTake(s_lock, portMAX_DELAY);

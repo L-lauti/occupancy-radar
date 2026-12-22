@@ -42,3 +42,6 @@ CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
 CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
 CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
 # CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES is not set
+# Con las imágenes firmadas, ota_boot() verifica la firma RSA de la imagen inválida en cada arranque después de
+# un rollback, en la tarea main: con los 3,5 KB por defecto la pila desborda y el nodo queda reiniciándose.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
