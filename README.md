@@ -20,7 +20,8 @@ El nodo en su caja impresa en 3D: adentro van el ESP32-C3 y el radar LD2450. A l
 - **Cuenta personas sin cámaras.** El radar sigue hasta 3 personas a la vez. El nodo descarta los reflejos y confirma cada cambio antes de informarlo, así el número no parpadea.
 - **Entradas, salidas y zonas.** Si se configura, cuenta quién cruza una línea de paso y avisa cuando alguien entra o sale de un área.
 - **Página web de la flota.** Muestra en vivo dónde está cada persona, el conteo, un gráfico de ocupación y el estado de cada nodo: señal, memoria, temperatura y reinicios.
-- **Actualizaciones a distancia.** El firmware nuevo se sube en la página y el nodo solo acepta imágenes firmadas. Si la versión nueva no arranca bien, vuelve sola a la anterior.
+- **Actualizaciones a distancia.** El firmware nuevo se sube en la página y el nodo solo acepta imágenes firmadas. Si la versión nueva no arranca bien, vuelve sola a la anterior. Abajo, una actualización por OTA de la v0.6.0 a la v0.6.1 mandada desde la página: el historial confirma que el nodo arrancó con la versión nueva.
+  <p align="center"><img src="docs/img/ota-desde-la-pagina.png" alt="La tarjeta Comandos de la página: con la v0.6.1 elegida, el historial muestra «Actualizar firmware a v0.6.1», listo, versión v0.6.1 funcionando" width="420"></p>
 - **No pierde datos.** Si se cae el servidor o se corta la luz, los eventos quedan guardados en la memoria flash del nodo y salen en orden cuando vuelve la conexión.
 - **Diagnóstico de fallas.** Si el nodo se cuelga, al reiniciar manda al servidor un volcado de memoria (core dump) que muestra la línea exacta del código donde falló.
 - **Seguridad.** Cada nodo tiene su propio certificado y se conecta con TLS mutuo. Ninguna clave ni certificado entra al repositorio: el CI lo controla en cada cambio.
