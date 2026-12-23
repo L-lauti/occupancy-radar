@@ -88,6 +88,7 @@ Desde ahí, cada versión nueva del firmware se sube en la página, en **Firmwar
 
 | Versión | Qué trajo |
 |---|---|
+| [v0.6.1](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.6.1) | Fotos del nodo, GIF de la página y el ROADMAP con lo hecho. El firmware no cambia |
 | [v0.6.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.6.0) | Radar real: probado en el ESP32-C3 con el LD2450, el punto de la página más quieto y la vuelta atrás arreglada |
 | [v0.5.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.5.0) | Confiabilidad: los eventos se guardan en la flash y las fallas llegan con su core dump |
 | [v0.4.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.4.0) | Lógica de ocupación: confirmación de cada cambio, zonas y línea de paso |
@@ -97,7 +98,7 @@ Desde ahí, cada versión nueva del firmware se sube en la página, en **Firmwar
 
 Qué cambió en cada una: [Releases](https://github.com/L-lauti/occupancy-radar/releases) y [CHANGELOG](CHANGELOG.md). Lo hecho, fase por fase, está en el [ROADMAP](ROADMAP.md).
 
-**Estado actual:** la v0.6.0 corre en un ESP32-C3 con el radar LD2450, conectado al servidor en la Raspberry Pi. Las pruebas de actualización, vuelta atrás, broker caído y corte de energía están en [Pruebas](docs/testing.md).
+**Estado actual:** el nodo corre en un ESP32-C3 con el radar LD2450, conectado al servidor en la Raspberry Pi. Las pruebas de actualización, vuelta atrás, broker caído y corte de energía están en [Pruebas](docs/testing.md).
 
 ## Próximos pasos
 

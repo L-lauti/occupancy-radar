@@ -2,6 +2,15 @@
 
 Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones siguen [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.6.1] - 2026-12-22
+
+### Cambiado
+
+- El firmware es el mismo que en la v0.6.0: esta versión solo cambia la documentación.
+- El ROADMAP muestra solo lo hecho: las fases 0 a 5, cada una con su versión, sus partes tildadas y cómo se comprobó. La fase de robustez pasa a ser la fase 5. Salen las fases que no se hicieron (AWS IoT Core, seguridad por hardware y nodo con pantalla) y, de la fase 4, la configuración remota y el Wi-Fi por Bluetooth.
+- El README muestra fotos del nodo y un GIF de la página en vivo con el radar real.
+- La instalación de la v0.6.0 en el ESP32-C3 queda en `docs/testing.md`, y el diseño, los ADR y las guías de las herramientas describen el proyecto como está.
+
 ## [0.6.0] - 2026-12-22
 
 ### Agregado
@@ -110,6 +119,7 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 - CI: build del firmware con ESP-IDF v5.5.7 fijo, tope de tamaño de la app, ruff, pytest, gitleaks.
 - Plantillas de issues y de pull requests, Dependabot para Actions y pip.
 
+[0.6.1]: https://github.com/L-lauti/occupancy-radar/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/L-lauti/occupancy-radar/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/L-lauti/occupancy-radar/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/L-lauti/occupancy-radar/compare/v0.3.0...v0.4.0
