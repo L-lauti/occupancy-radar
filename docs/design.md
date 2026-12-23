@@ -6,7 +6,7 @@ Diseño completo del sistema. Lo que está construido se describe en [architectu
 
 Contador de ocupación IoT de código abierto, basado en un radar mmWave HLK-LD2450 de 24 GHz y un ESP32-C3 Super Mini, con un backend propio en una Raspberry Pi 4B.
 
-El dispositivo cuenta personas (hasta 3 objetivos simultáneos, el límite de hardware del radar), envía telemetría y eventos por MQTT con TLS mutuo, sobrevive a cortes de red sin perder eventos y se gestiona de forma remota como una pequeña flota: aprovisionamiento, diagnóstico, configuración remota y actualizaciones OTA firmadas con rollback.
+El dispositivo cuenta personas (hasta 3 objetivos simultáneos, el límite de hardware del radar), envía telemetría y eventos por MQTT con TLS mutuo, sobrevive a cortes de red sin perder eventos y se gestiona de forma remota como una pequeña flota: alta, aprovisionamiento, diagnóstico, comandos y actualizaciones OTA firmadas con rollback.
 
 El proyecto es autónomo: no usa Home Assistant ni ESPHome.
 
@@ -75,17 +75,16 @@ firmware/
   radar-node/        app ESP-IDF para el ESP32-C3
 components/          componentes ESP-IDF compartidos
   ld2450/            parser + armado de comandos, sin dependencias de ESP-IDF (se prueba en la PC)
-  occupancy/         filtrado, antirrebote, zonas, conteo (lógica pura)
+  occupancy/         filtrado, antirrebote, zonas, línea de paso, conteo (lógica pura)
   event_queue/       cola de eventos persistente en LittleFS
-  net/               Wi-Fi, reconexión con backoff, aprovisionamiento
+  net/               Wi-Fi, reconexión con backoff
   mqtt_link/         cliente esp-mqtt, TLS, LWT, esquema de topics
   ota/               OTA por HTTPS, control del encabezado, sha256 y firma, autotest para el rollback
-  diag/              recolección de diagnóstico
-  devcfg/            identidad del dispositivo, configuración en NVS, configuración remota con versión
+  devcfg/            identidad del dispositivo y credenciales de la partición certs
 server/              docker-compose.yml, mosquitto/, backend/ (ingest y api), pi/
 tools/               virtual_device/, provision/, firmware/, sim/, capture/, faults/
-tests/               tests unitarios en la PC y tests de integración
-docs/                arquitectura, diseño, mqtt-api, seguridad, tests, requisitos, decisions/ (ADRs)
+tests/               tests en la PC del firmware (host/) y de las herramientas (tools/), tramas grabadas (fixtures/)
+docs/                arquitectura, diseño, contrato MQTT, pruebas, notas de demo (demo/), decisiones (decisions/)
 ```
 
 ## Diseño del firmware
@@ -243,7 +242,7 @@ Riesgos que hay que medir en la placa:
 - Build del firmware con una versión fija de ESP-IDF (esp32c3).
 - Tests unitarios en la PC, ruff y pytest, build de Docker Compose.
 - Escaneo de secretos (gitleaks).
-- Con cada tag: adjuntar los binarios al release. La firma se hace localmente.
+- Con cada tag, el build queda como artefacto del CI. Los releases no llevan binarios: la imagen se firma en la PC, porque la clave de firma no entra al CI.
 
 ## Documentación
 

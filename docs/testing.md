@@ -115,6 +115,7 @@ Se hace con el ESP32-C3 armado con el LD2450, sin radar simulado. Las imágenes 
 | 22/12/2026 | ESP32-C3 rev v0.4 con LD2450 | prueba 1 → prueba 2, sin tramas | autotest que falla | **Falla**: vuelve a la prueba 1 pero queda reiniciándose (ver abajo) |
 | 22/12/2026 | ESP32-C3 rev v0.4 con LD2450 | prueba 3 (con el arreglo) → prueba 4, sin tramas | reinicio desde la página durante el autotest | OK: vuelve a la prueba 3, informa `failed` y sigue contando |
 | 22/12/2026 | ESP32-C3 rev v0.4 con LD2450 | prueba 3 → prueba 4, sin tramas | autotest que falla | OK: `selftest_failed` («sin tramas del radar») a los 122 s, vuelve a la prueba 3, informa `failed` y sigue contando |
+| 22/12/2026 | ESP32-C3 rev v0.4 con LD2450 | prueba 5 → 0.6.0 | versión publicada | OK: autotest aprobado a los 8 s del arranque, arranca en `ota_1` y los eventos siguen sin saltos (`seq` 80 → 81) |
 
 Detalles:
 

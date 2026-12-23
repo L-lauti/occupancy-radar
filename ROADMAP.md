@@ -55,13 +55,12 @@ El servidor de la flota se hizo antes que el firmware: se construyó y se probó
 - ✅ Cola de eventos persistente en LittleFS con `seq`, vaciado en orden y política de descartar el más viejo ([ADR 0005](docs/decisions/0005-cola-de-eventos.md)).
 - ✅ Core dump de la última falla subido al servidor ([ADR 0006](docs/decisions/0006-core-dump-por-mqtt.md)).
 
-**Comprobado:** con el broker detenido 10 minutos, y también con cortes de energía, al volver no se pierde ni se duplica ningún evento; una falla provocada llega al servidor con su core dump, que muestra la línea del código donde falló ([pruebas](docs/testing.md#fallas)).
+**Comprobado:** con el broker detenido 10 minutos, y también con cortes de energía, al volver no se pierde ni se duplica ningún evento; una falla provocada llega al servidor con su core dump, que muestra la línea del código donde falló ([demo](docs/demo/phase-4.md), [pruebas](docs/testing.md#fallas)).
 
 ## Fase 5 — Radar real y robustez
 - ✅ El ESP32-C3 con el LD2450 dado de alta, conectado al servidor y actualizado por OTA desde la página.
-- ✅ Pruebas de fallas registradas en [docs/testing.md](docs/testing.md): imagen con otra firma, autotest que falla y vuelve atrás, broker caído, cortes de energía y core dump.
+- ✅ Pruebas de fallas en el ESP32-C3 registradas en [docs/testing.md](docs/testing.md#fallas): imagen firmada con otra clave, autotest que falla y vuelve atrás, broker caído y cortes de energía.
 - ✅ Arreglo del reinicio en bucle después de una vuelta atrás, que apareció en esas pruebas.
-- ✅ Filtro de movimiento: el punto de la página suavizado y los objetivos trabados del radar descartados.
-- ✅ README con diagrama de arquitectura, puesta en marcha, limitaciones y decisiones de diseño (ADRs).
+- ✅ Filtro de movimiento: el punto de la página suavizado y los objetivos trabados del radar descartados, con sus opciones en el menuconfig.
 
-**Comprobado:** la v0.6.0 se instaló por OTA en el ESP32-C3, pasó el autotest con el radar real y siguió numerando los eventos sin saltos.
+**Comprobado:** la v0.6.0 se instaló por OTA en el ESP32-C3, pasó el autotest con el radar real y siguió numerando los eventos sin saltos ([pruebas](docs/testing.md#ota-y-rollback-en-el-esp32-c3-con-el-radar-real)).

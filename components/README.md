@@ -12,7 +12,7 @@ Regla: la lógica pura va en archivos sin headers de ESP-IDF, para que `tests/ho
 | `event_queue` | Cola de eventos persistente en archivos en anillo con CRC por registro, vaciado en orden, descarte del archivo más viejo, recuperación después de un corte de energía ([ADR 0005](../docs/decisions/0005-cola-de-eventos.md)). Solo stdio: tiene tests en la PC | 4 | lista; probada con el broker detenido y cortes de energía, en la placa de pruebas y en el ESP32-C3 |
 | `net` | Wi-Fi en modo estación con potencia configurable, reconexión con backoff y jitter | 2 | listo, probado en el ESP32-C3 |
 | `mqtt_link` | Cliente esp-mqtt con mTLS, LWT y reconexión con backoff; aviso de cada PUBACK para la cola de eventos y el core dump; armado de los payloads del contrato (`mqtt_msg.c`, con tests en la PC) | 2, 4 | listo, probado en el ESP32-C3 |
-| `ota` | OTA por HTTPS con control del encabezado, sha256 y firma; autotest y rollback; respuesta guardada entre reinicios. La lógica pura (`ota_check.c`) tiene tests en la PC | 2 | listo; OTA, firma inválida y vuelta atrás probadas en el ESP32-C3 |
+| `ota` | OTA por HTTPS con control del encabezado, sha256 y firma; autotest y rollback; respuesta guardada entre reinicios. La lógica pura (`ota_check.c`) tiene tests en la PC | 2, 5 | listo; OTA, firma inválida y vuelta atrás probadas en el ESP32-C3 |
 
 La tarea que lee el radar por la UART1 y alimenta el parser está en la app (`firmware/radar-node/main/radar.c`), no en el componente: así `ld2450` no depende del driver de la UART y se prueba entero en la PC.
 
