@@ -1,12 +1,12 @@
 # Diseño
 
-Diseño objetivo de todas las fases del [roadmap](../ROADMAP.md). Lo que ya está construido se describe en [architecture.md](architecture.md).
+Diseño completo del sistema. Lo que está construido se describe en [architecture.md](architecture.md), y lo hecho en cada fase, en el [roadmap](../ROADMAP.md).
 
 ## Resumen
 
 Contador de ocupación IoT de código abierto, basado en un radar mmWave HLK-LD2450 de 24 GHz y un ESP32-C3 Super Mini, con un backend propio en una Raspberry Pi 4B.
 
-El dispositivo cuenta personas (hasta 3 objetivos simultáneos, el límite de hardware del radar), envía telemetría y eventos por MQTT con TLS mutuo, sobrevive a cortes de red sin perder eventos y se gestiona de forma remota como una pequeña flota: aprovisionamiento, diagnóstico, configuración remota y actualizaciones OTA firmadas con rollback.
+El dispositivo cuenta personas (hasta 3 objetivos simultáneos, el límite de hardware del radar), envía telemetría y eventos por MQTT con TLS mutuo, sobrevive a cortes de red sin perder eventos y se gestiona de forma remota como una pequeña flota: alta, aprovisionamiento, diagnóstico, comandos y actualizaciones OTA firmadas con rollback.
 
 El proyecto es autónomo: no usa Home Assistant ni ESPHome.
 
@@ -75,17 +75,16 @@ firmware/
   radar-node/        app ESP-IDF para el ESP32-C3
 components/          componentes ESP-IDF compartidos
   ld2450/            parser + armado de comandos, sin dependencias de ESP-IDF (se prueba en la PC)
-  occupancy/         filtrado, antirrebote, zonas, conteo (lógica pura)
+  occupancy/         filtrado, antirrebote, zonas, línea de paso, conteo (lógica pura)
   event_queue/       cola de eventos persistente en LittleFS
-  net/               Wi-Fi, reconexión con backoff, aprovisionamiento
+  net/               Wi-Fi, reconexión con backoff
   mqtt_link/         cliente esp-mqtt, TLS, LWT, esquema de topics
   ota/               OTA por HTTPS, control del encabezado, sha256 y firma, autotest para el rollback
-  diag/              recolección de diagnóstico
-  devcfg/            identidad del dispositivo, configuración en NVS, configuración remota con versión
+  devcfg/            identidad del dispositivo y credenciales de la partición certs
 server/              docker-compose.yml, mosquitto/, backend/ (ingest y api), pi/
 tools/               virtual_device/, provision/, firmware/, sim/, capture/, faults/
-tests/               tests unitarios en la PC y tests de integración
-docs/                arquitectura, diseño, mqtt-api, seguridad, tests, requisitos, decisions/ (ADRs)
+tests/               tests en la PC del firmware (host/) y de las herramientas (tools/), tramas grabadas (fixtures/)
+docs/                arquitectura, diseño, contrato MQTT, pruebas, notas de demo (demo/), decisiones (decisions/)
 ```
 
 ## Diseño del firmware
@@ -188,8 +187,8 @@ La cola de eventos y sus límites están en el [ADR 0005](decisions/0005-cola-de
 ## Seguridad
 
 - TLS mutuo con un certificado por dispositivo, firmado por la CA del servidor al darlo de alta ([ADR 0003](decisions/0003-alta-de-dispositivos-con-certificado.md)). Las ACL del broker atan el CN de cada certificado a sus propios topics.
-- Los certificados viven en una partición NVS dedicada (cifrada en la fase 6).
-- OTA por HTTPS contra la CA local, con imágenes de la app firmadas (RSA-3072) y verificadas antes de instalarlas. Por ahora sin secure boot por hardware: `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`, sin eFuses ([ADR 0004](decisions/0004-firma-de-imagenes-sin-efuses.md)). Secure Boot V2 completo y cifrado de la flash llegan en la fase 6, en una placa de repuesto.
+- Los certificados viven en una partición NVS dedicada, que se cifra junto con la flash.
+- OTA por HTTPS contra la CA local, con imágenes de la app firmadas (RSA-3072) y verificadas antes de instalarlas. Por ahora sin secure boot por hardware: `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`, sin eFuses ([ADR 0004](decisions/0004-firma-de-imagenes-sin-efuses.md)). Secure Boot V2 completo y cifrado de la flash quedan para una placa de repuesto.
 - Las claves de firma nunca salen de la máquina del dueño del proyecto y nunca entran al repositorio ni al CI.
 
 ## OTA
@@ -243,12 +242,11 @@ Riesgos que hay que medir en la placa:
 - Build del firmware con una versión fija de ESP-IDF (esp32c3).
 - Tests unitarios en la PC, ruff y pytest, build de Docker Compose.
 - Escaneo de secretos (gitleaks).
-- Con cada tag: adjuntar los binarios al release. La firma se hace localmente.
+- Con cada tag, el build queda como artefacto del CI. Los releases no llevan binarios: la imagen se firma en la PC, porque la clave de firma no entra al CI.
 
 ## Documentación
 
-- README: presentación, video o GIF de demo, diagrama de arquitectura, inicio rápido, limitaciones.
-- `docs/requirements.md` y `docs/riesgos.md`: IDs de requisitos, análisis de riesgos y trazabilidad a los tests.
+- README: descripción, diagrama de arquitectura, puesta en marcha, versiones y limitaciones.
 - ADRs en `docs/decisions/` para las decisiones clave (ESP-IDF en lugar de Arduino, mTLS, Redis, diseño de la cola).
 - Fuera de alcance, dicho con honestidad: Ethernet y LTE. El código de red pasa por `esp_netif`, así que más adelante se podría agregar una interfaz Ethernet.
 

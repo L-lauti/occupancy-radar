@@ -6,7 +6,7 @@
 
 Contador de personas con un radar de 24 GHz. Un ESP32-C3 lee el radar HLK-LD2450, calcula cuántas personas hay y lo informa a un servidor propio en una Raspberry Pi. Desde una página web se ven los datos en vivo y se administran los nodos a distancia: alta, diagnóstico, comandos y actualizaciones del firmware.
 
-Es un proyecto de portfolio: muestra de punta a punta cómo se arma un dispositivo IoT que puede quedar instalado y mantenerse sin tocarlo.
+Está armado como un producto: el nodo queda instalado y se mantiene a distancia, sin volver a tocarlo.
 
 ## Qué hace
 
@@ -78,13 +78,13 @@ Desde ahí, cada versión nueva del firmware se sube en la página, en **Firmwar
 | [v0.6.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.6.0) | Radar real: probado en el ESP32-C3 con el LD2450, el punto de la página más quieto y la vuelta atrás arreglada |
 | [v0.5.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.5.0) | Confiabilidad: los eventos se guardan en la flash y las fallas llegan con su core dump |
 | [v0.4.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.4.0) | Lógica de ocupación: confirmación de cada cambio, zonas y línea de paso |
-| [v0.3.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.3.0) | El nodo completo: lectura del radar, Wi-Fi, MQTT con TLS mutuo y actualizaciones firmadas con vuelta atrás |
+| [v0.3.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.3.0) | El nodo de punta a punta: lectura del radar, Wi-Fi, MQTT con TLS mutuo y actualizaciones firmadas con vuelta atrás |
 | [v0.2.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.2.0) | El servidor y la página de la flota |
 | [v0.1.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.1.0) | La base: firmware que arranca, CI y estructura del proyecto |
 
-Qué cambió en cada una: [Releases](https://github.com/L-lauti/occupancy-radar/releases) y [CHANGELOG](CHANGELOG.md).
+Qué cambió en cada una: [Releases](https://github.com/L-lauti/occupancy-radar/releases) y [CHANGELOG](CHANGELOG.md). Lo hecho, fase por fase, está en el [ROADMAP](ROADMAP.md).
 
-**Estado actual:** está todo probado en una placa de pruebas ESP32 con el radar simulado, conectada al servidor en la Raspberry Pi. La **v1.0.0** llega con la prueba en el ESP32-C3 y el radar real.
+**Estado actual:** la v0.6.0 corre en un ESP32-C3 con el radar LD2450, conectado al servidor en la Raspberry Pi. Las pruebas de actualización, vuelta atrás, broker caído y corte de energía están en [Pruebas](docs/testing.md).
 
 ## Próximos pasos
 
@@ -93,8 +93,6 @@ Qué cambió en cada una: [Releases](https://github.com/L-lauti/occupancy-radar/
 - Mandar los datos también a AWS IoT Core, sin que un corte de internet afecte al sistema local.
 - Arranque seguro y flash cifrada por hardware, en una placa de repuesto.
 
-El plan por fases está en el [ROADMAP](ROADMAP.md).
-
 ## Limitaciones
 
 - El LD2450 sigue como máximo 3 personas, así que con más gente el conteo queda por debajo del real.
@@ -102,6 +100,7 @@ El plan por fases está en el [ROADMAP](ROADMAP.md).
 
 ## Documentación
 
+- [ROADMAP](ROADMAP.md): lo hecho en cada fase y cómo se comprobó.
 - [Arquitectura](docs/architecture.md): qué está construido y cómo se comunica.
 - [Diseño](docs/design.md): el diseño completo, el hardware y las conexiones del radar.
 - [Contrato MQTT](docs/mqtt-api.md): los mensajes entre el nodo y el servidor.

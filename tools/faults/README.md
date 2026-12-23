@@ -6,7 +6,7 @@ Por ahora una sola herramienta: revisar los eventos que guardó el servidor desp
 - que ninguno esté dos veces;
 - que estén guardados en orden.
 
-También dice cuántos eventos llegaron tarde, es decir, los que esperaron en la cola del nodo, y cuánto tardaron. Detener el broker y cortar la red solos queda para la fase 8.
+También dice cuántos eventos llegaron tarde, es decir, los que esperaron en la cola del nodo, y cuánto tardaron. El broker se detiene a mano; los pasos están en [Pruebas](../../docs/testing.md#broker-detenido-10-minutos).
 
 ## Uso
 

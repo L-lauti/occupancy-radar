@@ -1,6 +1,6 @@
 # Demo de la fase 4: confiabilidad
 
-La fase tiene cuatro partes: la cola de eventos persistente, la configuración remota, el aprovisionamiento del Wi-Fi por BLE y el core dump. Esta nota avanza con cada una.
+La fase tiene dos partes: la cola de eventos persistente y el core dump.
 
 ## Cola de eventos persistente
 
@@ -38,14 +38,6 @@ La prueba del broker detenido, paso a paso, está en [docs/testing.md](../testin
 - [x] `tools/faults` revisa los eventos guardados en Redis
 - [x] Broker detenido 10 minutos con la placa de pruebas, sin eventos perdidos ni repetidos: 48 eventos, 42 esperaron en la cola hasta 631 s (18/12/2026, [resultado](../testing.md#broker-detenido-10-minutos))
 - [x] Lo mismo con un corte de energía en el medio: 12 eventos recuperados de la flash, ninguno perdido ni repetido (18/12/2026)
-
-## Configuración remota
-
-Pendiente.
-
-## Aprovisionamiento por BLE
-
-Pendiente.
 
 ## Core dump
 

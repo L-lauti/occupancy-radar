@@ -39,5 +39,5 @@ Requisitos:
 ## Mejoras planificadas
 
 1. CRL en el broker, actualizada al dar de baja un dispositivo.
-2. Alta por CSR: el nodo genera la clave en el ESP32-C3 y solo manda la parte pública. Con el cifrado del NVS (fase 6 del roadmap) la clave queda protegida en la flash.
-3. Para AWS IoT Core (fase 5), la misma idea con la CA registrada en AWS o con certificados emitidos por AWS.
+2. Alta por CSR: el nodo genera la clave en el ESP32-C3 y solo manda la parte pública. Con el cifrado del NVS la clave queda protegida en la flash.
+3. Para AWS IoT Core, la misma idea con la CA registrada en AWS o con certificados emitidos por AWS.

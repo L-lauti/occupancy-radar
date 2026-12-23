@@ -37,4 +37,4 @@ Cada 30 s, junto con el diagnóstico, el nodo escribe en la consola los contador
 - [x] Tests de cada regla y de los cuatro escenarios grabados, sin parpadeos
 - [x] El firmware compila para el ESP32-C3 con la lógica en la tarea `publisher`
 - [x] Página revisada con objetivos contados y sin contar, y con eventos de zona y de línea de paso
-- [ ] Probado con el radar real: falta la placa
+- [x] Probado en el ESP32-C3 con el radar real

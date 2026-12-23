@@ -12,7 +12,7 @@ El ESP32-C3 tiene Secure Boot V2: el bootloader de la ROM verifica una firma RSA
 Requisitos:
 
 - El nodo tiene que rechazar cualquier imagen que no haya firmado el dueño del proyecto, aunque llegue desde la Pi con un sha256 correcto.
-- No se quema ningún eFuse en esta etapa. Los experimentos irreversibles quedan para la placa de repuesto, en la fase 6.
+- No se quema ningún eFuse en esta etapa. Los experimentos irreversibles quedan para una placa de repuesto.
 - La clave de firma no entra al repositorio, que es público, ni al CI.
 
 ## Decisión
@@ -29,10 +29,10 @@ La clave (RSA-3072) se crea con `python -m tools.firmware keygen` en `~/.occupan
 
 ## Alternativas descartadas
 
-- **Secure Boot V2 completo ahora.** Protege también el arranque, pero quema eFuses en la única placa. Un error con la clave o con el bootloader la deja inservible. Queda para la fase 6, en la placa de repuesto, con la misma clave: las imágenes que se firman hoy ya tienen el formato que va a pedir el bootloader.
+- **Secure Boot V2 completo ahora.** Protege también el arranque, pero quema eFuses en la única placa. Un error con la clave o con el bootloader la deja inservible. Queda para una placa de repuesto, con la misma clave: las imágenes que se firman hoy ya tienen el formato que va a pedir el bootloader.
 - **Sin firma, solo sha256 y TLS.** Es lo más simple, pero la Pi pasa a ser un punto único: quien la controle puede instalar cualquier firmware en todos los nodos. El [ADR 0003](0003-alta-de-dispositivos-con-certificado.md) ya separa a la CA de los dispositivos, que vive en la Pi, de la clave de firma, que no.
 - **Firmar en el CI con la clave en un secreto de GitHub.** Sería cómodo, porque cada release saldría firmado, pero la clave quedaría en un servicio de terceros. La regla del proyecto es que las claves de firma nunca entran al CI.
-- **Un manifiesto propio firmado (versión y sha256 con ECDSA), verificado por la app.** Era el plan original de `design.md`. Hace lo mismo con más código propio que mantener y probar. El mecanismo de ESP-IDF es el que después usa Secure Boot V2, así que en la fase 6 solo se agregan los eFuses.
+- **Un manifiesto propio firmado (versión y sha256 con ECDSA), verificado por la app.** Era el plan original de `design.md`. Hace lo mismo con más código propio que mantener y probar. El mecanismo de ESP-IDF es el que después usa Secure Boot V2, así que para activarlo solo se agregan los eFuses.
 
 ## Consecuencias
 
@@ -48,5 +48,5 @@ La clave (RSA-3072) se crea con `python -m tools.firmware keygen` en `~/.occupan
 ## Mejoras planificadas
 
 1. Cambiar de clave por OTA con una imagen firmada con la clave vieja y con la nueva. Secure Boot V2 admite hasta tres bloques de firma; falta probarlo en la placa.
-2. Fase 6: Secure Boot V2 y cifrado de la flash en la placa de repuesto, con la misma clave.
+2. Secure Boot V2 y cifrado de la flash en una placa de repuesto, con la misma clave.
 3. Que la página pida confirmación antes de instalar una versión más vieja que la que tiene el nodo.
