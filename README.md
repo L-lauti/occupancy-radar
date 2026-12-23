@@ -6,7 +6,7 @@
 
 Contador de personas con un radar de 24 GHz. Un ESP32-C3 lee el radar HLK-LD2450, calcula cuántas personas hay y lo informa a un servidor propio en una Raspberry Pi. Desde una página web se ven los datos en vivo y se administran los nodos a distancia: alta, diagnóstico, comandos y actualizaciones del firmware.
 
-Es un proyecto de portfolio: muestra de punta a punta cómo se arma un dispositivo IoT que puede quedar instalado y mantenerse sin tocarlo.
+Está armado como un producto: el nodo queda instalado y se mantiene a distancia, sin volver a tocarlo.
 
 ## Qué hace
 
@@ -82,9 +82,9 @@ Desde ahí, cada versión nueva del firmware se sube en la página, en **Firmwar
 | [v0.2.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.2.0) | El servidor y la página de la flota |
 | [v0.1.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.1.0) | La base: firmware que arranca, CI y estructura del proyecto |
 
-Qué cambió en cada una: [Releases](https://github.com/L-lauti/occupancy-radar/releases) y [CHANGELOG](CHANGELOG.md).
+Qué cambió en cada una: [Releases](https://github.com/L-lauti/occupancy-radar/releases) y [CHANGELOG](CHANGELOG.md). Lo hecho, fase por fase, está en el [ROADMAP](ROADMAP.md).
 
-**Estado actual:** está todo probado en una placa de pruebas ESP32 con el radar simulado, conectada al servidor en la Raspberry Pi. La **v1.0.0** llega con la prueba en el ESP32-C3 y el radar real.
+**Estado actual:** la v0.6.0 corre en un ESP32-C3 con el radar LD2450, conectado al servidor en la Raspberry Pi. Las pruebas de actualización, vuelta atrás, broker caído y corte de energía están en [Pruebas](docs/testing.md).
 
 ## Próximos pasos
 
@@ -92,8 +92,6 @@ Qué cambió en cada una: [Releases](https://github.com/L-lauti/occupancy-radar/
 - Cargar el Wi-Fi del nodo por Bluetooth, sin cable.
 - Mandar los datos también a AWS IoT Core, sin que un corte de internet afecte al sistema local.
 - Arranque seguro y flash cifrada por hardware, en una placa de repuesto.
-
-El plan por fases está en el [ROADMAP](ROADMAP.md).
 
 ## Limitaciones
 

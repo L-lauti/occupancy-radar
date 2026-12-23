@@ -27,5 +27,5 @@ Después, apretar el botón RST de la placa y anotar el `reset=` del arranque si
 
 ## Estado
 
-- [ ] CI en verde en el pull request de la fase 0
-- [ ] Flasheada y escribiendo en el log en un ESP32-C3 Super Mini real (pendiente: la placa todavía no llegó)
+- [x] CI en verde en el pull request de la fase 0 (#6)
+- [x] Flasheada y escribiendo en el log en un ESP32-C3 Super Mini real

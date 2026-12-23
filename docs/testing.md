@@ -69,7 +69,7 @@ La nota de demo de cada fase, en [`docs/demo/`](demo/), lista lo que hay que ver
 
 ## Fallas
 
-Las pruebas de fallas se registran aquí. Las que faltan (Wi-Fi caído, corte de energía durante una OTA, radar desconectado) son de la fase 8.
+Las pruebas de fallas en placas reales se registran aquí.
 
 ### Core dump de una falla
 

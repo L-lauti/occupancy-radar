@@ -1,6 +1,6 @@
 # Arquitectura
 
-> Documento vivo: lo que está construido hasta ahora. Las secciones marcadas como *(planificado)* describen fases posteriores del [ROADMAP.md](../ROADMAP.md); el diseño objetivo completo está en [design.md](design.md).
+> Lo que está construido y cómo se comunica. Lo hecho en cada fase está en el [ROADMAP](../ROADMAP.md) y el diseño completo, en [design.md](design.md).
 
 ## Sistema
 
@@ -12,11 +12,11 @@ LD2450 --UART1 256000 8N1--> nodo radar ESP32-C3 --MQTT sobre mTLS (8883)--> Ras
                              dispositivo virtual (Python, en la PC) --MQTT/mTLS---+
 ```
 
-Mientras no haya un nodo real conectado, el servidor se desarrolla y se prueba con el [dispositivo virtual](../tools/virtual_device/README.md), que usa las mismas credenciales y el mismo [contrato MQTT](mqtt-api.md) que el firmware.
+El servidor también se prueba sin hardware con el [dispositivo virtual](../tools/virtual_device/README.md), que usa las mismas credenciales y el mismo [contrato MQTT](mqtt-api.md) que el firmware.
 
 ## Firmware del nodo radar
 
-### Hoy (fase 3)
+### Arranque
 
 `firmware/radar-node/main/main.c` imprime un banner de identidad, arranca la tarea del radar y, si la partición `certs` tiene credenciales, el Wi-Fi, el reloj, MQTT, el publicador y los comandos. Después escribe un latido periódico en el log. Consola: el USB-Serial-JTAG integrado, que deja libres las dos UART.
 

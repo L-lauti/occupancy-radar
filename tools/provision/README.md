@@ -60,4 +60,4 @@ El `.bin` tiene la clave privada del nodo y la contraseña del Wi-Fi en texto pl
 - Con `--keep` o sin `--port`, queda en `tools/provision/out/`, que está en el `.gitignore`. Conviene borrarlo cuando ya no haga falta.
 - El `.zip` del alta también trae la clave privada: guardalo fuera del repositorio.
 
-La partición `certs` todavía no está cifrada en la placa; el cifrado de la flash y del NVS llega en la Fase 6, solo en la placa de repuesto.
+La partición `certs` no está cifrada en la placa: el cifrado de la flash y del NVS quema eFuses, así que se hace solo en una placa de repuesto.

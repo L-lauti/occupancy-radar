@@ -38,7 +38,7 @@ Las ACL del broker (`server/mosquitto/acl`) dejan que cada dispositivo publique 
 | `cmd` | servidor → dispositivo | 1 | no | cuando alguien manda un comando desde la página |
 | `cmd/ack` | dispositivo → servidor | 1 | no | cada cambio de estado de un comando |
 | `coredump` | dispositivo → servidor | 1 | no | después de arrancar, si quedó guardado el core dump de una falla |
-| `config` | servidor → dispositivo | 1 | sí | reservado para la configuración remota (fase 4) |
+| `config` | servidor → dispositivo | 1 | sí | reservado para la configuración remota; hoy no se usa |
 
 ### `status`
 

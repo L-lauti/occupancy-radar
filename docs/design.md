@@ -1,6 +1,6 @@
 # Diseño
 
-Diseño objetivo de todas las fases del [roadmap](../ROADMAP.md). Lo que ya está construido se describe en [architecture.md](architecture.md).
+Diseño completo del sistema. Lo que está construido se describe en [architecture.md](architecture.md), y lo hecho en cada fase, en el [roadmap](../ROADMAP.md).
 
 ## Resumen
 
@@ -188,8 +188,8 @@ La cola de eventos y sus límites están en el [ADR 0005](decisions/0005-cola-de
 ## Seguridad
 
 - TLS mutuo con un certificado por dispositivo, firmado por la CA del servidor al darlo de alta ([ADR 0003](decisions/0003-alta-de-dispositivos-con-certificado.md)). Las ACL del broker atan el CN de cada certificado a sus propios topics.
-- Los certificados viven en una partición NVS dedicada (cifrada en la fase 6).
-- OTA por HTTPS contra la CA local, con imágenes de la app firmadas (RSA-3072) y verificadas antes de instalarlas. Por ahora sin secure boot por hardware: `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`, sin eFuses ([ADR 0004](decisions/0004-firma-de-imagenes-sin-efuses.md)). Secure Boot V2 completo y cifrado de la flash llegan en la fase 6, en una placa de repuesto.
+- Los certificados viven en una partición NVS dedicada, que se cifra junto con la flash.
+- OTA por HTTPS contra la CA local, con imágenes de la app firmadas (RSA-3072) y verificadas antes de instalarlas. Por ahora sin secure boot por hardware: `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`, sin eFuses ([ADR 0004](decisions/0004-firma-de-imagenes-sin-efuses.md)). Secure Boot V2 completo y cifrado de la flash quedan para una placa de repuesto.
 - Las claves de firma nunca salen de la máquina del dueño del proyecto y nunca entran al repositorio ni al CI.
 
 ## OTA
@@ -247,8 +247,7 @@ Riesgos que hay que medir en la placa:
 
 ## Documentación
 
-- README: presentación, video o GIF de demo, diagrama de arquitectura, inicio rápido, limitaciones.
-- `docs/requirements.md` y `docs/riesgos.md`: IDs de requisitos, análisis de riesgos y trazabilidad a los tests.
+- README: descripción, diagrama de arquitectura, puesta en marcha, versiones y limitaciones.
 - ADRs en `docs/decisions/` para las decisiones clave (ESP-IDF en lugar de Arduino, mTLS, Redis, diseño de la cola).
 - Fuera de alcance, dicho con honestidad: Ethernet y LTE. El código de red pasa por `esp_netif`, así que más adelante se podría agregar una interfaz Ethernet.
 
