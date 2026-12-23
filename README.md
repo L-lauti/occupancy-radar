@@ -8,6 +8,13 @@ Contador de personas con un radar de 24 GHz. Un ESP32-C3 lee el radar HLK-LD2450
 
 Está armado como un producto: el nodo queda instalado y se mantiene a distancia, sin volver a tocarlo.
 
+<p align="center">
+  <img src="docs/img/nodo-frente.jpg" alt="El nodo de frente, en su caja blanca" width="49%">
+  <img src="docs/img/nodo-encendido.jpg" alt="El nodo acostado, con el cable conectado y la luz roja prendida" width="49%">
+</p>
+
+El nodo en su caja impresa en 3D: adentro van el ESP32-C3 y el radar LD2450. A la derecha, encendido.
+
 ## Qué hace
 
 - **Cuenta personas sin cámaras.** El radar sigue hasta 3 personas a la vez. El nodo descarta los reflejos y confirma cada cambio antes de informarlo, así el número no parpadea.
@@ -17,6 +24,12 @@ Está armado como un producto: el nodo queda instalado y se mantiene a distancia
 - **No pierde datos.** Si se cae el servidor o se corta la luz, los eventos quedan guardados en la memoria flash del nodo y salen en orden cuando vuelve la conexión.
 - **Diagnóstico de fallas.** Si el nodo se cuelga, al reiniciar manda al servidor un volcado de memoria (core dump) que muestra la línea exacta del código donde falló.
 - **Seguridad.** Cada nodo tiene su propio certificado y se conecta con TLS mutuo. Ninguna clave ni certificado entra al repositorio: el CI lo controla en cada cambio.
+
+<p align="center">
+  <img src="docs/img/pagina-en-vivo.gif" alt="La página del nodo en vivo: el conteo baja de 1 a 0 cuando la persona sale y vuelve a 1 cuando entra" width="800">
+</p>
+
+La página del nodo en vivo: la persona sale del campo del radar, el conteo baja a 0 y vuelve a 1 cuando entra.
 
 ## Cómo funciona
 
