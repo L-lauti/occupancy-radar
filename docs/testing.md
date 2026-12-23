@@ -37,6 +37,8 @@ Para generar más datos sin el radar se usa [`tools/sim`](../tools/sim/README.md
 
 Los escenarios se regeneran con el comando que figura en su README, y un test de Python verifica que el simulador los siga produciendo idénticos: si se cambia el simulador, hay que volver a grabarlos.
 
+El suavizado del punto que se muestra y el filtro de objetivos trabados tienen sus propios tests: una persona sentada que tiembla, una que camina y se para, un objetivo repetido idéntico en cualquier ranura y una persona quieta que nunca se descarta. Con el radar real se comparó la telemetría del ESP32-C3 antes y después del filtro (22/12/2026, una persona sentada a 1 m que después entra y sale): el punto quedó en el mismo lugar entre dos muestras seguidas el 65 % de las veces (antes, el 4 %) y, sentada, la persona tiembla 1 a 2 cm en vez de 5. En esa prueba el radar no se trabó cuando la persona salía, así que el filtro de objetivos trabados todavía no se vio actuar con el radar real (`frozen=0`).
+
 ## Cola de eventos
 
 `components/event_queue` usa solo stdio de C, así que el test corre en la PC sobre una carpeta temporal (`TMPDIR`). Simula los cortes de energía cerrando el archivo sin guardar el `ack`, y daña los archivos a mano. Cubre:
@@ -147,6 +149,7 @@ Variante con corte de energía: desenchufar el nodo durante el paso 3 y volver a
 |---|---|---|---|---|
 | 18/12/2026 | ESP32-WROOM-32 v1.0 (pruebas) | 0.4.0-esp32.1-cola | Broker detenido 10 min 8 s | OK: 48 eventos (seq 1307 a 1354), 42 esperaron en la cola hasta 631 s, ninguno perdido ni repetido |
 | 18/12/2026 | ESP32-WROOM-32 v1.0 (pruebas) | 0.4.0-esp32.2-cola | Corte de energía de 19 s con el broker detenido 5 min 14 s | OK: 27 eventos (seq 1694 a 1720), 12 recuperados de la flash después del corte, ninguno perdido ni repetido |
+| 22/12/2026 | ESP32-C3 rev v0.4 con LD2450 | 0.5.1-prueba.5 | Broker detenido 5 min 3 s, con dos cortes de energía (23 s y 11 s) | OK: 15 eventos (seq 64 a 78), 5 recuperados de la flash después del segundo corte, ninguno perdido ni repetido |
 
 Detalles de la prueba del broker detenido 10 minutos:
 
@@ -161,3 +164,11 @@ Detalles de la prueba con corte de energía:
 - Con el broker detenido, la cola llegó a 12 eventos y se desenchufó la placa 19 s. Arrancó con `reset=power_on`, `eventq_open recovered=12` y siguió con el `seq` siguiente (1706), sin saltos.
 - Al volver el broker, el nodo se reconectó a los 25 s y mandó los 21 eventos de la cola. Esta vez la ingesta se reconectó antes que el nodo.
 - Después de la prueba: `queue_len` 0, `dropped` 0 y un mínimo de 129 KB de heap libre. En Redis, los 421 eventos de toda la jornada (seq 1300 a 1720, con dos OTA, dos cortes del broker y el corte de energía) están completos y sin repetidos.
+
+Detalles de la prueba con el ESP32-C3:
+
+- Con el radar real los eventos salen solo cuando alguien entra o sale: se generaron entrando y saliendo de la habitación mientras el broker estaba detenido.
+- El primer corte fue con la cola vacía: el nodo arrancó con `eventq_open recovered=0` y siguió con el `seq` 65. El segundo, con 5 eventos en la cola (65 a 69): los recuperó de la flash y siguió con el 70, sin saltos. El diagnóstico informó `reset_reason` `power_on`.
+- Los 4 eventos generados en los primeros 30 s después de cada corte (65, 66, 70 y 71) no traen `ts` porque el nodo todavía no tenía hora, así que la revisión se hizo con `--from-seq 64` en vez de `--since`. Los 7 que traen hora llegaron tarde, hasta 252 s.
+- Al volver el broker, el nodo tardó 36 s en reconectarse: sin broker espacia los reintentos, y el último había sido 43 s después del anterior. La ingesta se reconectó 7 s antes que el nodo.
+- Después de la prueba: `queue_len` 0, `dropped` 0 y un mínimo de 104 KB de heap libre.

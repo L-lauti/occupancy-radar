@@ -84,7 +84,7 @@ El testamento no alcanza en todos los casos. Si el broker se reinicia (por ejemp
              {"x": 1500, "y": 4200, "speed": 0, "res": 360, "counted": false}]}
 ```
 
-Hasta 3 objetivos, el límite del LD2450. `x` (lateral) e `y` (hacia adelante) en mm desde el radar, `speed` en cm/s y `res`, la resolución de distancia en mm, tal como los entrega el radar después de decodificar el signo.
+Hasta 3 objetivos, el límite del LD2450. `x` (lateral) e `y` (hacia adelante) en mm desde el radar, `speed` en cm/s y `res`, la resolución de distancia en mm, tal como los entrega el radar después de decodificar el signo. La posición de un objetivo que la lógica de ocupación sigue va suavizada, para que el punto de la página no tiemble ([design.md](design.md#lógica-de-ocupación)); la de los demás es la del radar.
 
 `count` no es la cantidad de objetivos: es el conteo de la lógica de ocupación ([design.md](design.md#lógica-de-ocupación)), el mismo que el último `count_changed`. Puede ser menor (un reflejo, alguien que recién aparece y todavía no se confirmó) o mayor (una persona quieta que el radar dejó de ver hace menos de 2,5 s). `counted` dice si ese objetivo es una de las personas contadas. Un firmware anterior a la fase 3 no lo manda, y el servidor lo guarda como `null`.
 

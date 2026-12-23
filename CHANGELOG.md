@@ -2,7 +2,13 @@
 
 Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones siguen [Versionado Semántico](https://semver.org/lang/es/).
 
-## [Sin publicar]
+## [0.6.0] - 2026-12-22
+
+### Agregado
+
+- Filtro de objetivos trabados: a veces el LD2450 sigue mandando, durante segundos, el último objetivo de alguien que salió por el costado, idéntico en cada trama. Un objetivo que se repite igual 3 s se ignora y deja de contarse; se cuenta en `frozen`, en el log de la lógica de ocupación. En el ESP32-C3 con el radar real se vieron objetivos así de 4 a 35 s.
+- Suavizado del punto que se muestra: la telemetría manda la posición de cada persona seguida promediada (300 ms) y con una zona muerta de 20 cm, así el punto de la página no salta cuando alguien sentado mueve una mano. El conteo sigue usando la posición del radar.
+- Opciones del menuconfig `Ocupacion` para el suavizado, la zona muerta y el tiempo de los objetivos trabados (0 los apaga).
 
 ### Corregido
 
@@ -104,7 +110,7 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 - CI: build del firmware con ESP-IDF v5.5.7 fijo, tope de tamaño de la app, ruff, pytest, gitleaks.
 - Plantillas de issues y de pull requests, Dependabot para Actions y pip.
 
-[Sin publicar]: https://github.com/L-lauti/occupancy-radar/compare/v0.5.0...HEAD
+[0.6.0]: https://github.com/L-lauti/occupancy-radar/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/L-lauti/occupancy-radar/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/L-lauti/occupancy-radar/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/L-lauti/occupancy-radar/compare/v0.2.0...v0.3.0

@@ -8,15 +8,15 @@ El servidor de la flota va antes que el firmware: se puede construir y mostrar s
 
 | Fase | Estado | Versión |
 |---|---|---|
-| 0 — Base | Hecha; falta grabar el ESP32-C3, que todavía no llegó | [v0.1.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.1.0) |
+| 0 — Base | Hecha | [v0.1.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.1.0) |
 | 1 — Servidor y gestión de la flota | Hecha | [v0.2.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.2.0) |
-| 2 — Nodo mínimo de punta a punta | Hecha en la placa de pruebas; falta el ESP32-C3 con el radar | [v0.3.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.3.0) |
+| 2 — Nodo mínimo de punta a punta | Hecha, también en el ESP32-C3 con el radar real | [v0.3.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.3.0) |
 | 3 — Lógica de ocupación | Hecha | [v0.4.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.4.0) |
 | 4 — Confiabilidad | Cola de eventos y core dump hechos; faltan la configuración remota y el Wi-Fi por BLE | [v0.5.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.5.0) |
 | 5 — AWS IoT Core | Pendiente | |
 | 6 — Seguridad por hardware | Pendiente | |
 | 7 — Nodo con pantalla | Descartada | |
-| 8 — Robustez y pulido | En curso | |
+| 8 — Robustez y pulido | En curso: el ESP32-C3 con el radar real pasó OTA, vuelta atrás, broker caído y corte de energía | [v0.6.0](https://github.com/L-lauti/occupancy-radar/releases/tag/v0.6.0) |
 
 La v1.0.0 sale cuando el ESP32-C3 con el radar real pase las mismas pruebas que la placa de pruebas.
 

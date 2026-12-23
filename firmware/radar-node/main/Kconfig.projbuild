@@ -86,6 +86,34 @@ menu "radar-node"
                 El radar pierde de vista unas tramas a una persona quieta o tapada por otra. Mientras
                 no pase este tiempo, sigue contada. Mas alto demora mas el conteo cuando alguien sale.
 
+        config RADAR_NODE_OCC_SMOOTH_MS
+            int "Suavizado del punto que se muestra (ms)"
+            range 0 5000
+            default 300
+            help
+                Promedia la posicion que manda el radar para que el punto de la pagina no tiemble.
+                Mas alto lo deja mas quieto pero lo atrasa cuando alguien camina. 0 no suaviza. Solo
+                cambia lo que se muestra: el conteo usa la posicion del radar.
+
+        config RADAR_NODE_OCC_STILL_MM
+            int "Movimiento minimo del punto que se muestra (mm)"
+            range 0 1000
+            default 200
+            help
+                El punto no se mueve mientras la posicion suavizada no se aleje mas que esto: asi no
+                salta cuando alguien sentado mueve una mano. Cuando camina, el punto la sigue esta
+                distancia mas atras. 0 lo mueve siempre.
+
+        config RADAR_NODE_OCC_FREEZE_MS
+            int "Tiempo para ignorar un objetivo trabado (ms)"
+            range 0 60000
+            default 3000
+            help
+                A veces el radar sigue mandando, durante segundos, el ultimo objetivo de alguien que
+                salio por el costado, con la misma posicion y velocidad. Una persona de verdad, aunque
+                este quieta, siempre se mueve unos milimetros. Un objetivo que se repite identico este
+                tiempo se ignora. 0 no lo filtra.
+
         config RADAR_NODE_OCC_ZONES
             string "Zonas y linea de paso"
             default ""

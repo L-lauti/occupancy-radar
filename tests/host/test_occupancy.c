@@ -285,6 +285,119 @@ static void test_exclude_zone_hides_a_reflection(void)
     TEST_ASSERT_EQUAL_UINT32(30, stats().excluded);
     TEST_ASSERT_EQUAL_UINT8(1, occupancy_count(&occ));
     TEST_ASSERT_EQUAL_HEX8(0x02, res.counted_mask);
+    /* Lo que no se sigue sale con la posición del radar. */
+    TEST_ASSERT_EQUAL_INT16(1500, res.x_mm[0]);
+    TEST_ASSERT_EQUAL_INT16(4200, res.y_mm[0]);
+}
+
+/* --- Posición que se muestra ---------------------------------------------- */
+
+/* Un objetivo en (x, y) que tiembla ±jitter mm en x de una trama a otra, como una persona quieta. */
+static void step_jitter(int16_t x, int16_t y, int16_t jitter, int frames)
+{
+    for (int i = 0; i < frames; ++i) {
+        step_one((int16_t)(i % 2 ? x + jitter : x - jitter), y, 1);
+    }
+}
+
+static void test_shown_position_stays_still_while_seated(void)
+{
+    start();
+    step_jitter(0, 2000, 60, 20);
+    const int16_t seated = res.x_mm[0];
+    TEST_ASSERT_EQUAL_INT16(2000, res.y_mm[0]);
+    /* El radar mueve el punto 12 cm de una trama a otra: el que se muestra no se mueve. */
+    step_jitter(0, 2000, 60, 20);
+    TEST_ASSERT_EQUAL_INT16(seated, res.x_mm[0]);
+    /* Mueve un brazo medio segundo: el radar corre el punto 30 cm y el que se muestra, menos de 10. */
+    for (int i = 0; i < 5; ++i) {
+        step_one((int16_t)(i % 2 ? 310 : 190), 2000, 1);
+        TEST_ASSERT_INT_WITHIN(100, seated, res.x_mm[0]);
+    }
+    step_jitter(0, 2000, 60, 20);
+    TEST_ASSERT_INT_WITHIN(100, seated, res.x_mm[0]);
+    TEST_ASSERT_EQUAL_UINT8(1, occupancy_count(&occ));
+}
+
+static void test_shown_position_follows_a_walking_person(void)
+{
+    start();
+    for (int16_t x = -2000; x <= 1000; x = (int16_t)(x + 100)) { /* 1 m/s */
+        step_one(x, 3000, 1);
+    }
+    /* Caminando, el punto va atrás: el suavizado más la zona muerta. */
+    TEST_ASSERT_INT_WITHIN(250, 500, res.x_mm[0]);
+    TEST_ASSERT_EQUAL_INT16(3000, res.y_mm[0]);
+    /* Cuando se para, queda a still_mm de donde la ve el radar. */
+    step_one(1000, 3000, 20);
+    TEST_ASSERT_INT_WITHIN(2, 1000 - 200, res.x_mm[0]);
+    TEST_ASSERT_EQUAL_UINT32(1, stats().tracks_started);
+}
+
+static void test_smoothing_can_be_turned_off(void)
+{
+    cfg.smooth_ms = 0;
+    cfg.still_mm = 0;
+    start();
+    step_jitter(0, 2000, 60, 20);
+    TEST_ASSERT_EQUAL_INT16(60, res.x_mm[0]);
+    step_one(-75, 2010, 1);
+    TEST_ASSERT_EQUAL_INT16(-75, res.x_mm[0]);
+    TEST_ASSERT_EQUAL_INT16(2010, res.y_mm[0]);
+}
+
+/* --- Objetivos trabados ---------------------------------------------------- */
+
+static void test_frozen_target_is_ignored_and_uncounted(void)
+{
+    start();
+    step_jitter(0, 2000, 30, 20);
+    TEST_ASSERT_EQUAL_UINT8(1, occupancy_count(&occ));
+    /* El radar se traba: repite el mismo objetivo 6 s (desde 2000 ms). A los 3 s se ignora, la persona deja de verse
+     * en 4900 ms, se vence 2500 ms después y el evento sale 300 ms más tarde. */
+    step_one(0, 2000, 60);
+    TEST_ASSERT_EQUAL_size_t(2, n_ev);
+    assert_count_event(1, 7800, 0, 1);
+    TEST_ASSERT_EQUAL_UINT32(30, stats().frozen);
+    TEST_ASSERT_EQUAL_UINT32(1, stats().tracks_started);
+    TEST_ASSERT_EQUAL_HEX8(0x00, res.counted_mask);
+    TEST_ASSERT_EQUAL_INT16(0, res.x_mm[0]);
+    /* Si vuelve a moverse, es alguien de verdad: se cuenta otra vez. */
+    step_jitter(0, 2000, 30, 20);
+    TEST_ASSERT_EQUAL_UINT8(1, occupancy_count(&occ));
+    TEST_ASSERT_EQUAL_UINT32(2, stats().tracks_started);
+}
+
+static void test_frozen_target_is_found_in_any_slot(void)
+{
+    start();
+    const pt_t stuck = {1500, 3000};
+    for (int i = 0; i < 90; ++i) {
+        /* Una persona que se mueve y un objetivo trabado que cambia de lugar en el reporte en cada trama. */
+        const pt_t person = {(int16_t)(i % 2 ? -1000 : -1010), 2000};
+        const pt_t frame[2] = {i % 2 ? person : stuck, i % 2 ? stuck : person};
+        step(frame, 2);
+    }
+    TEST_ASSERT_EQUAL_UINT32(60, stats().frozen);
+    TEST_ASSERT_EQUAL_UINT8(1, occupancy_count(&occ));
+}
+
+static void test_still_person_is_never_frozen(void)
+{
+    start();
+    step_jitter(0, 2000, 1, 100); /* 10 s quieta, moviéndose 2 mm de una trama a otra */
+    TEST_ASSERT_EQUAL_UINT32(0, stats().frozen);
+    TEST_ASSERT_EQUAL_size_t(1, n_ev);
+    TEST_ASSERT_EQUAL_UINT8(1, occupancy_count(&occ));
+}
+
+static void test_frozen_filter_can_be_turned_off(void)
+{
+    cfg.freeze_ms = 0;
+    start();
+    step_one(0, 2000, 100);
+    TEST_ASSERT_EQUAL_UINT32(0, stats().frozen);
+    TEST_ASSERT_EQUAL_UINT8(1, occupancy_count(&occ));
 }
 
 /* --- Áreas y línea de paso ------------------------------------------------- */
@@ -657,6 +770,13 @@ int main(void)
     RUN_TEST(test_impossible_targets_are_rejected);
     RUN_TEST(test_fov_limit_can_be_turned_off);
     RUN_TEST(test_exclude_zone_hides_a_reflection);
+    RUN_TEST(test_shown_position_stays_still_while_seated);
+    RUN_TEST(test_shown_position_follows_a_walking_person);
+    RUN_TEST(test_smoothing_can_be_turned_off);
+    RUN_TEST(test_frozen_target_is_ignored_and_uncounted);
+    RUN_TEST(test_frozen_target_is_found_in_any_slot);
+    RUN_TEST(test_still_person_is_never_frozen);
+    RUN_TEST(test_frozen_filter_can_be_turned_off);
     RUN_TEST(test_area_counts_people_inside_with_hysteresis);
     RUN_TEST(test_line_counts_entries_and_exits);
     RUN_TEST(test_line_ignores_jitter_and_walking_around_it);

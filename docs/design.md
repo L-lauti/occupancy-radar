@@ -123,14 +123,16 @@ docs/                arquitectura, diseño, mqtt-api, seguridad, tests, requisit
 
 **Cómo cuenta**, en cada trama (unas 10 por segundo):
 
-1. **Filtrado.** Se descarta lo que el radar no puede ver (detrás, a más de 6,5 m, fuera de ±65° o a más de 5 m/s) y lo que cae en una zona excluida.
+1. **Filtrado.** Se descarta lo que el radar no puede ver (detrás, a más de 6,5 m, fuera de ±65° o a más de 5 m/s), lo que cae en una zona excluida y los objetivos trabados: a veces el radar sigue mandando, durante segundos, el último objetivo de alguien que salió por el costado, con la misma posición y velocidad en cada trama. Una persona de verdad, aunque esté quieta, siempre se mueve unos milímetros, así que un objetivo que se repite idéntico 3 s se ignora, aunque el radar lo cambie de lugar en el reporte.
 2. **Seguimiento.** Cada objetivo se asigna a la persona seguida más cercana, si está a menos de 60 cm; la distancia crece 1,5 m por cada segundo que no se la ve, hasta 2,5 m, porque pudo seguir caminando. Primero se asignan las personas ya contadas, así un objetivo nuevo que aparece al lado no les roba la detección.
 3. **Confirmación.** Un objetivo nuevo se cuenta después de verse 1 s, con huecos de hasta 0,5 s. Un fantasma de pocas tramas no llega.
 4. **Espera.** Una persona contada que el radar deja de ver sigue contada 2,5 s, quieta en su último lugar.
 5. **Relevo.** Si un objetivo nuevo se confirma mientras hay una persona contada que no se ve, ocupa su lugar en vez de sumar una más: casi siempre es la misma persona, que el radar volvió a encontrar en otro lado. Sin esto, el conteo sube y vuelve a bajar 2,5 s después.
 6. **Asentamiento.** Un conteo nuevo tiene que sostenerse 300 ms para generar un evento.
 
-La confirmación y la espera se cambian en el menuconfig (`Ocupacion`): más altas, menos parpadeos pero más demora al entrar y al salir. Cada evento sale con la hora en que llegó la trama, no con la hora en que corrió la tarea.
+**El punto que se muestra.** Con una persona quieta, el radar igual mueve su posición unos centímetros de una trama a otra, y bastante más si mueve un brazo; en el ESP32-C3 con el radar real, alguien sentado temblaba 6 cm de desvío y saltos de hasta 15 cm. Para la telemetría (el punto de la página), la posición de cada persona seguida se suaviza con un promedio exponencial de 300 ms y una zona muerta de 20 cm: el punto no se mueve hasta que la posición suavizada se aleja más que eso. Caminando, el punto va atrás de la persona, unos 50 cm a 1 m/s. El seguimiento, las zonas y la línea de paso usan la posición del radar, sin suavizar, así que el conteo no cambia. Lo que no se sigue (un reflejo excluido, un objetivo trabado) sale con la posición del radar.
+
+La confirmación, la espera, el suavizado, la zona muerta y el tiempo de los objetivos trabados se cambian en el menuconfig (`Ocupacion`): una confirmación y una espera más altas dan menos parpadeos, pero más demora al entrar y al salir. Cada evento sale con la hora en que llegó la trama, no con la hora en que corrió la tarea.
 
 **Zonas y línea de paso** (opcionales, `Ocupacion` → `Zonas y linea de paso` en el menuconfig; hasta 4 zonas y una línea, en mm desde el radar):
 
