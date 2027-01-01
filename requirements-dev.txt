@@ -2,7 +2,7 @@
 ruff==0.17.8
 pytest==9.2.0
 pytest-asyncio==1.5.0
-fakeredis==2.41.0
+fakeredis==2.42.1
 httpx2==2.18.1
 
 # Dependencias del backend, del dispositivo virtual, del puerto serie y del aprovisionamiento, para correr sus tests.
