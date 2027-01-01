@@ -1,7 +1,7 @@
 # Dependencias del backend (contenedores ingest, api y pki-init). Versiones fijas.
 aiomqtt==2.5.1
 cryptography==51.0.1
-fastapi==0.168.2
+fastapi==0.170.3
 itsdangerous==2.2.0
 python-multipart==0.0.36
 redis==8.2.1
